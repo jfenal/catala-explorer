@@ -1,0 +1,7 @@
+{
+  "file": "rules.catala_en",
+  "scope": "PermitPipeline",
+  "cases": [
+    {"label": "Adult applicant", "facts": {"age": 20, "fee": 25}}
+  ]
+}

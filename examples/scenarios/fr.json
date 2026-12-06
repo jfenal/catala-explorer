@@ -1,0 +1,391 @@
+{
+  "title": "French income tax",
+  "subtitle": "Revenu brut global · pensions et rentes · 2022",
+  "description": "Lower the two pensions to see when the household deduction cap stops applying.",
+  "scope": "TraitementsSalairesFoyerFiscal",
+  "outcome": "income",
+  "defaults": {
+    "pension_one": 52000,
+    "pension_two": 60000
+  },
+  "preset": {
+    "label": "Set both pensions to €10,000",
+    "values": {
+      "pension_one": 10000,
+      "pension_two": 10000
+    }
+  },
+  "fields": [
+    {
+      "id": "pension_one",
+      "label": "Pension du déclarant 1",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000000,
+      "currency": "EUR"
+    },
+    {
+      "id": "pension_two",
+      "label": "Pension du déclarant 2",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000000,
+      "currency": "EUR"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "pension_one",
+      "title": "Déclarant 1",
+      "kind": "input",
+      "column": 0,
+      "row": 0,
+      "detail": "Montant de la pension.",
+      "field": "pension_one"
+    },
+    {
+      "id": "pension_two",
+      "title": "Déclarant 2",
+      "kind": "input",
+      "column": 0,
+      "row": 2,
+      "detail": "Montant de la pension.",
+      "field": "pension_two"
+    },
+    {
+      "id": "uncapped",
+      "title": "Abattement déplafonné",
+      "kind": "scope",
+      "column": 1,
+      "row": 0,
+      "detail": "First pass. Add the uncapped deductions for both declarants.",
+      "currency": "EUR"
+    },
+    {
+      "id": "cap",
+      "title": "Plafond du foyer",
+      "kind": "gate",
+      "column": 2,
+      "row": 1,
+      "detail": "The proration branch applies when the aggregate deduction reaches the household cap.",
+      "summary": "condition"
+    },
+    {
+      "id": "oracle",
+      "title": "Prorata des plafonds",
+      "kind": "external",
+      "column": 3,
+      "row": 1,
+      "detail": "Oracles.prorata_arrondi_euro calculates each declarant’s share of the cap.",
+      "summary": {
+        "separator": " / "
+      },
+      "currency": "EUR"
+    },
+    {
+      "id": "final",
+      "title": "Deuxième liquidation",
+      "kind": "scope",
+      "column": 4,
+      "row": 0,
+      "detail": "Recalculate with the standard or prorated cap for each declarant.",
+      "summary": {
+        "path": [
+          "abattement total"
+        ]
+      },
+      "currency": "EUR"
+    },
+    {
+      "id": "income",
+      "title": "Revenu brut global",
+      "kind": "output",
+      "column": 5,
+      "row": 0,
+      "detail": "The household gross income after the deductions in this fixture.",
+      "currency": "EUR"
+    }
+  ],
+  "edges": [
+    {
+      "source": "pension_one",
+      "target": "uncapped",
+      "label": "Pension du déclarant 1",
+      "when": null
+    },
+    {
+      "source": "pension_two",
+      "target": "uncapped",
+      "label": "Pension du déclarant 2",
+      "when": null
+    },
+    {
+      "source": "pension_one",
+      "target": "final",
+      "label": "Déclaration du revenu",
+      "when": null
+    },
+    {
+      "source": "pension_two",
+      "target": "final",
+      "label": "Déclaration du revenu",
+      "when": null
+    },
+    {
+      "source": "uncapped",
+      "target": "cap",
+      "label": "Total des abattements",
+      "when": null
+    },
+    {
+      "source": "cap",
+      "target": "oracle",
+      "label": "Calcul du prorata",
+      "when": "cap"
+    },
+    {
+      "source": "cap",
+      "target": "final",
+      "label": "Choix du plafond",
+      "when": null
+    },
+    {
+      "source": "oracle",
+      "target": "final",
+      "label": "Plafonds proratisés",
+      "when": "cap"
+    },
+    {
+      "source": "final",
+      "target": "income",
+      "label": "Revenus bruts des déclarants",
+      "when": null
+    }
+  ],
+  "projection": {
+    "bindings": {
+      "household": {
+        "$event": [
+          "root",
+          "sortie",
+          "TraitementsSalairesFoyerFiscal"
+        ]
+      },
+      "cap": {
+        "$event": [
+          "household",
+          "plafond_abattement_pensions_retraites_rentes"
+        ]
+      },
+      "uncapped": {
+        "$event": [
+          "household",
+          "abbattement_total_déplafonné_pensions_retraites_rentes"
+        ]
+      },
+      "distribution": {
+        "$event": [
+          "household",
+          "déclarations_avec_plafond_pensions_retraites_rentes_correct"
+        ]
+      },
+      "oracle": {
+        "$event": [
+          "distribution",
+          "plafonds_proratisés"
+        ]
+      },
+      "final": {
+        "$event": [
+          "household",
+          "déclarations_avec_résultats_traitements_salaires"
+        ]
+      },
+      "final_rows": {
+        "$rows": [
+          {
+            "$value": [
+              "final"
+            ]
+          },
+          "abattement_pensions_retraites_rentes",
+          "revenu_brut_déclarant_hors_quotient"
+        ]
+      },
+      "first": {
+        "$event": [
+          "household",
+          "résultats_liquidations_plafond_pensions_retraites_rentes"
+        ]
+      },
+      "first_deductions": {
+        "$column": [
+          {
+            "$value": [
+              "first"
+            ]
+          },
+          "abattement_pensions_retraites_rentes"
+        ]
+      },
+      "income": {
+        "$event": [
+          "household",
+          "revenu_brut_global"
+        ]
+      }
+    },
+    "nodes": {
+      "uncapped": {
+        "event": "uncapped",
+        "inputs": {
+          "abattements individuels": {
+            "$ref": [
+              "first_deductions"
+            ]
+          }
+        },
+        "source": {
+          "file": "impot_revenu/cgi_revenus.catala_fr",
+          "line": 4260,
+          "end": 4264,
+          "headings": [
+            "Article 158"
+          ]
+        }
+      },
+      "cap": {
+        "value": {
+          "$bool": {
+            "$ref": [
+              "oracle"
+            ]
+          }
+        },
+        "status": {
+          "$bool": {
+            "$ref": [
+              "oracle"
+            ]
+          }
+        },
+        "inputs": {
+          "abattement déplafonné": {
+            "$value": [
+              "uncapped"
+            ]
+          },
+          "plafond du foyer": {
+            "$value": [
+              "cap"
+            ]
+          }
+        },
+        "source": {
+          "file": "impot_revenu/cgi_revenus.catala_fr",
+          "line": 4266,
+          "end": 4284,
+          "headings": [
+            "Article 158"
+          ]
+        }
+      },
+      "oracle": {
+        "event": "oracle",
+        "status": {
+          "$if": [
+            {
+              "$ref": [
+                "oracle"
+              ]
+            },
+            "evaluated",
+            "not_evaluated"
+          ]
+        },
+        "inputs": {
+          "$if": [
+            {
+              "$ref": [
+                "oracle"
+              ]
+            },
+            {
+              "plafond": {
+                "$value": [
+                  "cap"
+                ]
+              },
+              "abattements": {
+                "$ref": [
+                  "first_deductions"
+                ]
+              }
+            },
+            {}
+          ]
+        },
+        "source": {
+          "file": "impot_revenu/cgi_revenus.catala_fr",
+          "line": 4284,
+          "end": 4294,
+          "headings": [
+            "Article 158"
+          ]
+        }
+      },
+      "final": {
+        "value": {
+          "déclarants": {
+            "$ref": [
+              "final_rows"
+            ]
+          },
+          "abattement total": {
+            "$sum": {
+              "$column": [
+                {
+                  "$ref": [
+                    "final_rows"
+                  ]
+                },
+                "abattement_pensions_retraites_rentes"
+              ]
+            }
+          }
+        },
+        "inputs": {
+          "plafonds par déclarant": {
+            "$column": [
+              {
+                "$value": [
+                  "distribution"
+                ]
+              },
+              "plafond_abattement_pensions_retraites_rentes"
+            ]
+          }
+        },
+        "source": {
+          "file": "impot_revenu/cgi_revenus.catala_fr",
+          "line": 4307,
+          "end": 4318,
+          "headings": [
+            "Article 158"
+          ]
+        }
+      },
+      "income": {
+        "event": "income",
+        "inputs": {
+          "déclarants": {
+            "$ref": [
+              "final_rows"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "locale": "fr-FR"
+}

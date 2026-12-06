@@ -1,0 +1,321 @@
+{
+  "title": "US Tax Code",
+  "subtitle": "Home-sale gain exclusion · §121",
+  "description": "Shorten the second spouse’s use period to see the joint-return fallback open.",
+  "scope": "Section121TwoPasses",
+  "outcome": "exclusion",
+  "defaults": {
+    "use_start": "2017-01-01",
+    "gain": 600000
+  },
+  "preset": {
+    "label": "Shorten use to one year",
+    "values": {
+      "use_start": "2020-01-01"
+    }
+  },
+  "fields": [
+    {
+      "id": "use_start",
+      "label": "Spouse 2 residence start",
+      "type": "date",
+      "min": "1900-01-01",
+      "max": "2021-01-01",
+      "detail": "Use ends on the sale date, 1 Jan 2021."
+    },
+    {
+      "id": "gain",
+      "label": "Gain on sale",
+      "type": "integer",
+      "min": 0,
+      "max": 1000000000,
+      "currency": "USD"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "use_start",
+      "title": "Spouse 2 residence",
+      "kind": "input",
+      "column": 0,
+      "row": 0,
+      "detail": "Start of the second spouse’s principal-residence use period.",
+      "field": "use_start"
+    },
+    {
+      "id": "gain",
+      "title": "Gain on sale",
+      "kind": "input",
+      "column": 0,
+      "row": 2,
+      "detail": "Gain from the sale.",
+      "field": "gain"
+    },
+    {
+      "id": "first",
+      "title": "First pass",
+      "kind": "scope",
+      "column": 1,
+      "row": 0,
+      "detail": "Section121TwoPersons evaluates the original joint return.",
+      "summary": {
+        "path": [
+          "section_121_b_2_A_condition"
+        ],
+        "labels": {
+          "true": "Joint test passed",
+          "false": "Joint test failed"
+        }
+      }
+    },
+    {
+      "id": "fallback",
+      "title": "Joint-return fallback",
+      "kind": "gate",
+      "column": 2,
+      "row": 1,
+      "detail": "The §121(b)(2)(B) rule applies if the first pass does not meet the joint requirements.",
+      "summary": "condition"
+    },
+    {
+      "id": "merge",
+      "title": "Merge ownership periods",
+      "kind": "scope",
+      "column": 3,
+      "row": 1,
+      "detail": "The first pass controls whether this computed list feeds the second pass. The checked-out PeriodMerge scope always returns an empty list.",
+      "summary": {
+        "count": {
+          "one": "period",
+          "other": "periods"
+        }
+      }
+    },
+    {
+      "id": "second",
+      "title": "Second pass",
+      "kind": "scope",
+      "column": 4,
+      "row": 0,
+      "detail": "A second Section121TwoPersons call computes the exclusion, using fallback arguments when applicable.",
+      "summary": {
+        "path": [
+          "income_excluded_from_gross_income"
+        ]
+      },
+      "currency": "USD"
+    },
+    {
+      "id": "exclusion",
+      "title": "Excluded gain",
+      "kind": "output",
+      "column": 5,
+      "row": 0,
+      "detail": "Income excluded from gross income by the second pass.",
+      "currency": "USD"
+    }
+  ],
+  "edges": [
+    {
+      "source": "use_start",
+      "target": "first",
+      "label": "Residence-use period",
+      "when": null
+    },
+    {
+      "source": "gain",
+      "target": "first",
+      "label": "Gain on sale",
+      "when": null
+    },
+    {
+      "source": "use_start",
+      "target": "second",
+      "label": "Residence-use period",
+      "when": null
+    },
+    {
+      "source": "gain",
+      "target": "second",
+      "label": "Gain on sale",
+      "when": null
+    },
+    {
+      "source": "first",
+      "target": "fallback",
+      "label": "Joint requirements met?",
+      "when": null
+    },
+    {
+      "source": "fallback",
+      "target": "merge",
+      "label": "Ownership periods supplied by fallback",
+      "when": "fallback"
+    },
+    {
+      "source": "fallback",
+      "target": "second",
+      "label": "Gain-cap and person-data overrides",
+      "when": "fallback"
+    },
+    {
+      "source": "merge",
+      "target": "second",
+      "label": "Merged ownership periods",
+      "when": "fallback"
+    },
+    {
+      "source": "second",
+      "target": "exclusion",
+      "label": "Exclusion returned",
+      "when": null
+    }
+  ],
+  "projection": {
+    "bindings": {
+      "calculation": {
+        "$event": [
+          "root",
+          "Section121TwoPasses"
+        ]
+      },
+      "first": {
+        "$event": [
+          "calculation",
+          "first_pass",
+          "Section121TwoPersons"
+        ]
+      },
+      "second": {
+        "$event": [
+          "calculation",
+          "second_pass",
+          "Section121TwoPersons"
+        ]
+      },
+      "merge": {
+        "$event": [
+          "calculation",
+          "period_merge",
+          "PeriodMerge"
+        ]
+      },
+      "merged_periods": {
+        "$event": [
+          "merge",
+          "output_periods"
+        ]
+      },
+      "merge_inputs": {
+        "$inputs": "merge"
+      },
+      "fallback_active": {
+        "$bool": {
+          "$ref": [
+            "merge_inputs",
+            "periods1"
+          ]
+        }
+      }
+    },
+    "nodes": {
+      "first": {
+        "event": "first",
+        "inputs": {
+          "$inputs": "first"
+        }
+      },
+      "fallback": {
+        "value": {
+          "$ref": [
+            "fallback_active"
+          ]
+        },
+        "status": {
+          "$ref": [
+            "fallback_active"
+          ]
+        },
+        "inputs": {
+          "section_121_b_2_A_condition": {
+            "$value": [
+              "first",
+              "section_121_b_2_A_condition"
+            ]
+          }
+        },
+        "source": {
+          "file": "us_tax_code/section_121.catala_en",
+          "line": 328,
+          "end": 331,
+          "headings": [
+            "§121(b)(2)(B)"
+          ]
+        }
+      },
+      "merge": {
+        "event": "merged_periods",
+        "value": {
+          "$value": [
+            "merge",
+            "output_periods"
+          ]
+        },
+        "status": {
+          "$if": [
+            {
+              "$ref": [
+                "fallback_active"
+              ]
+            },
+            "evaluated",
+            "inactive"
+          ]
+        },
+        "inputs": {
+          "$ref": [
+            "merge_inputs"
+          ]
+        },
+        "source": {
+          "file": "us_tax_code/section_121.catala_en",
+          "line": 13,
+          "end": 20,
+          "headings": [
+            "PeriodMerge"
+          ]
+        }
+      },
+      "second": {
+        "event": "second",
+        "inputs": {
+          "$inputs": "second"
+        }
+      },
+      "exclusion": {
+        "value": {
+          "$value": [
+            "root",
+            "exclusion"
+          ]
+        },
+        "inputs": {
+          "income_excluded_from_gross_income": {
+            "$value": [
+              "second",
+              "income_excluded_from_gross_income"
+            ]
+          }
+        },
+        "source": {
+          "file": "us_tax_code/section_121.catala_en",
+          "line": 159,
+          "end": 160,
+          "headings": [
+            "Section121TwoPasses"
+          ]
+        }
+      }
+    }
+  }
+}

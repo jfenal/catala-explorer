@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.ruff_cache/
+.start.lock
+.coverage
+.coverage.*
+.mypy_cache/
+.venv/
+node_modules/
+/tmp/
+.playwright-mcp/

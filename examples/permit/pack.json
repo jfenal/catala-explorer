@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "permit",
+  "title": "Permit workflows",
+  "root": ".",
+  "replays": ["../permit-replays"],
+  "workflows": ["../permit-workflow.json"]
+}

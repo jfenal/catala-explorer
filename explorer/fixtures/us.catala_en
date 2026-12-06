@@ -1,0 +1,43 @@
+> Using Us_tax_code as T
+
+```catala
+declaration scope Scenario:
+  input use_start content date
+  input gain content money
+  spouse1 scope PersonOne
+  spouse2 scope PersonTwo
+  calculation scope T.Section121TwoPasses
+  output exclusion content money
+
+declaration scope PersonOne:
+  output person content T.PersonalData
+
+declaration scope PersonTwo:
+  input use_start content date
+  output person content T.PersonalData
+
+scope PersonOne:
+  definition person equals T.PersonalData {
+    -- property_ownage: [T.Period { -- begin: |2017-01-01| -- end: |2021-01-01| }]
+    -- property_usage_as_principal_residence: [T.Period { -- begin: |2017-01-01| -- end: |2021-01-01| }]
+    -- other_section_121a_sale: T.OtherSection121aSale.NoOtherSaleWhereSection121aApplied
+  }
+
+scope PersonTwo:
+  definition person equals T.PersonalData {
+    -- property_ownage: [T.Period { -- begin: |2017-01-01| -- end: |2021-01-01| }]
+    -- property_usage_as_principal_residence: [T.Period { -- begin: use_start -- end: |2021-01-01| }]
+    -- other_section_121a_sale: T.OtherSection121aSale.NoOtherSaleWhereSection121aApplied
+  }
+
+scope Scenario:
+  definition spouse2.use_start equals use_start
+  definition calculation.date_of_sale_or_exchange equals |2021-01-01|
+  definition calculation.return_date equals |2021-01-01|
+  definition calculation.gain_from_sale_or_exchange_of_property equals gain
+  definition calculation.return_type equals T.ReturnType.JointReturn content T.JointReturn {
+    -- person1: spouse1.person
+    -- person2: spouse2.person
+  }
+  definition exclusion equals calculation.income_excluded_from_gross_income
+```

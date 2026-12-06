@@ -1,0 +1,32 @@
+{
+  "title": "Permit example",
+  "subtitle": "Permit review",
+  "description": "Change the applicant’s age to see whether the fee becomes payable.",
+  "entry": "rules.catala_en",
+  "fixture": "scenario.catala_en",
+  "scope": "Scenario",
+  "fields": [
+    {"id": "age", "label": "Applicant age", "type": "integer", "min": 0, "max": 120, "default": 20},
+    {"id": "fee", "label": "Permit fee", "type": "integer", "min": 0, "max": 1000, "currency": "USD", "default": 25}
+  ],
+  "outcome": "amount_due",
+  "nodes": [
+    {"id": "age", "title": "Applicant age", "kind": "input", "field": "age", "column": 0, "row": 0},
+    {"id": "fee", "title": "Fee", "kind": "input", "field": "fee", "column": 0, "row": 1},
+    {
+      "id": "eligible", "title": "Minimum age", "kind": "gate", "column": 1, "row": 0,
+      "trace": ["review", "PermitReview", "eligible"],
+      "inputs": {"age": ["review", "PermitReview", "age"]},
+      "source": {"file": "rules.catala_en", "line": 16}
+    },
+    {
+      "id": "amount_due", "title": "Amount due", "kind": "output", "currency": "USD",
+      "column": 2, "row": 0, "trace": ["amount_due"]
+    }
+  ],
+  "edges": [
+    {"source": "age", "target": "eligible", "label": "Applicant age"},
+    {"source": "eligible", "target": "amount_due", "label": "Eligibility decision"},
+    {"source": "fee", "target": "amount_due", "label": "Fee applies", "when": "eligible"}
+  ]
+}

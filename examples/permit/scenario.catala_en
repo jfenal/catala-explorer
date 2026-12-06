@@ -1,0 +1,14 @@
+> Using Rules
+
+```catala
+declaration scope Scenario:
+  input age content integer
+  input fee content money
+  review scope Rules.PermitReview
+  output amount_due content money
+
+scope Scenario:
+  definition review.age equals age
+  definition review.fee equals fee
+  definition amount_due equals review.amount_due
+```

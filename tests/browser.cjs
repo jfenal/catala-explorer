@@ -1,0 +1,151 @@
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const {chromium} = require("playwright");
+const verifyJsonTemplate = require("./json-template.cjs");
+const verifySpaces = require("./spaces-browser.cjs");
+
+async function testWorkspace() {
+  const server = spawn(process.env.PYTHON || "python",
+    ["-m", "explorer.server", "--frontend", "--port", "0", "--corpus", "examples/permit", "--pack", "examples/permit/pack.json"],
+    {stdio: ["ignore", "pipe", "inherit"]});
+  let browser;
+  try {
+    const [chunk] = await Promise.race([
+      once(server.stdout, "data"),
+      once(server, "exit").then(([code]) => {throw new Error(`The server exited with ${code}`);}),
+    ]);
+    const url = chunk.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+    browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROME || undefined});
+    const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(url + "/?corpus=local-1");
+    await page.getByRole("region", {name: "Answer search", exact: true}).waitFor();
+    const assertDesktopWidth = async () => {
+      const width = await page.getByRole("main").evaluate(main => main.getBoundingClientRect().width);
+      assert.ok(width >= 1300, `Desktop main area should span the page, got ${width}px`);
+      const corpus = await page.getByLabel("Corpus", {exact: true}).boundingBox();
+      assert.ok(corpus && corpus.x + corpus.width <= 1440, "The corpus switcher fits in the desktop masthead");
+    };
+    await assertDesktopWidth();
+    assert.equal(await page.locator("#app-sidebar").count(), 0);
+    await page.getByRole("button", {name: "Browse corpus", exact: true}).click();
+    const browserView = page.getByRole("region", {name: "Browse corpus", exact: true});
+    await browserView.locator("summary").getByText("rules.catala_en", {exact: true}).click();
+    await browserView.getByRole("button", {name: "PermitReview", exact: true}).click();
+    await page.waitForURL(/scope=PermitReview/);
+    await page.goBack();
+    await browserView.getByRole("button", {name: "PermitReview", exact: true}).waitFor();
+    assert.equal(await browserView.getByRole("searchbox").count(), 0);
+
+    await page.getByRole("button", {name: "Find", exact: true}).click();
+    const search = page.getByRole("searchbox", {name: "Find an output"});
+    await search.fill("permitreview eligible");
+    const result = page.getByRole("row").filter({hasText: "PermitReview"});
+    await result.getByRole("button", {name: "eligible", exact: true}).waitFor();
+    await search.press("Enter");
+    await page.waitForURL(/output=eligible/);
+    const answer = page.getByRole("region", {name: "Live answer"});
+    await answer.getByRole("heading", {name: "eligible", exact: true}).waitFor();
+    assert.equal(await answer.getByRole("heading", {name: "amount_due", exact: true}).count(), 0);
+    const questions = page.getByRole("region", {name: "Questions"});
+    await assertDesktopWidth();
+    const age = questions.getByRole("textbox", {name: "age", exact: true});
+    const fee = questions.getByRole("textbox", {name: "fee", exact: true});
+    await age.fill("20");
+    await fee.fill("25.00");
+    await answer.getByText("Open", {exact: true}).waitFor();
+    assert.equal(await fee.count(), 0, "A required fact can be hidden once valid if it is outside the chosen answer's dependency slice");
+    const tools = page.getByLabel("More tools", {exact: true});
+    await tools.selectOption("compare");
+    await page.getByLabel("Baseline name", {exact: true}).fill("Adult");
+    await page.getByRole("button", {name: "Pin baseline", exact: true}).click();
+    await page.waitForURL(/baseline=/);
+    await tools.selectOption("");
+    await age.fill("17");
+    await answer.getByText("Closed", {exact: true}).waitFor();
+    await answer.getByRole("button", {name: "Explain eligible", exact: true}).click();
+    const why = page.getByRole("region", {name: "Answer explanation"});
+    await why.getByText("age · Changed", {exact: true}).waitFor();
+    await why.locator("summary").getByText(/Answer rule/).click();
+
+    await page.getByLabel("Add another output", {exact: true}).selectOption("amount_due");
+    await answer.getByRole("heading", {name: "amount_due", exact: true}).waitFor();
+    await fee.waitFor();
+    assert.equal(await fee.inputValue(), "25.00");
+    await tools.selectOption("trace");
+    await page.getByRole("region", {name: "Raw trace"}).getByText(/PermitReview/).waitFor();
+    await tools.selectOption("structure");
+    await page.getByRole("region", {name: "Declared dependency graph", exact: true}).waitFor();
+    const canvas = page.getByRole("region", {name: "Declared dependency graph", exact: true});
+    const graphPanel = canvas.locator("..");
+    await graphPanel.getByRole("combobox", {name: "Focus node", exact: true}).selectOption({label: "eligible"});
+    const eligible = canvas.getByRole("button", {name: "eligible", exact: true});
+    assert.equal(await eligible.getAttribute("aria-pressed"), "true");
+    const sourceAge = canvas.getByRole("button", {name: "age", exact: true});
+    await graphPanel.getByRole("button", {name: "Forward →", exact: true}).click();
+    assert.ok(await sourceAge.evaluate(node => node.classList.contains("dim")));
+    await graphPanel.getByRole("button", {name: "← Backward", exact: true}).click();
+    assert.ok(await sourceAge.evaluate(node => !node.classList.contains("dim")));
+    await graphPanel.getByLabel("Graph height", {exact: true}).waitFor();
+    await graphPanel.getByRole("button", {name: "Fit", exact: true}).waitFor();
+
+    await page.getByLabel("Layer", {exact: true}).selectOption("calls");
+    await page.getByRole("region", {name: "Observed execution"}).waitFor();
+    await page.reload();
+    await page.getByRole("region", {name: "Observed execution"}).waitFor();
+    assert.equal(await age.inputValue(), "17");
+    await why.waitFor();
+    assert.ok(!page.url().includes("25.00"), "Draft inputs stay out of the URL");
+    await page.setViewportSize({width: 390, height: 844});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+
+    await page.setViewportSize({width: 1440, height: 900});
+    await page.getByLabel("Corpus", {exact: true}).selectOption("fr");
+    await page.getByRole("region", {name: "Answer search", exact: true}).waitFor();
+    await search.fill("TraitementsSalairesFoyerFiscal");
+    await page.getByRole("row").filter({hasText: "TraitementsSalairesFoyerFiscal"})
+      .getByRole("button", {name: "revenu_brut_global", exact: true}).click();
+    await answer.getByRole("heading", {name: "revenu_brut_global", exact: true}).waitFor();
+    await tools.selectOption("structure");
+    const graph = page.getByRole("region", {name: "Declared dependency graph", exact: true});
+    const node = graph.getByRole("button", {name: "revenu_brut_global", exact: true});
+    const before = (await node.boundingBox()).height;
+    await graph.locator("..").getByRole("button", {name: "Zoom in", exact: true}).click();
+    assert.ok((await node.boundingBox()).height > before * 1.2);
+
+    await page.getByLabel("Corpus", {exact: true}).selectOption("permit");
+    const prepared = page.getByRole("region", {name: "Answered examples", exact: true});
+    const run = page.waitForResponse(response => response.url().includes("/api/scope/permit")
+      && response.request().method() === "POST" && response.status() === 200);
+    await prepared.getByRole("button", {name: "Adult applicant", exact: true}).click();
+    assert.equal((await (await run).json()).calls.outputs.amount_due, "25.00");
+    await page.getByLabel("Cases", {exact: true}).waitFor();
+    await page.setViewportSize({width: 390, height: 844});
+    await page.goto(url + "/?corpus=us&kind=guided");
+    const date = page.locator("#field-use_start");
+    await date.waitFor();
+    assert.ok(await date.evaluate(input => {
+      const area = input.getBoundingClientRect();
+      return area.bottom <= window.innerHeight
+        && document.elementFromPoint(area.x + area.width / 2, area.y + area.height / 2) === input;
+    }), "The first question is visible and reachable on a 390px mobile viewport");
+    assert.deepEqual(errors, []);
+    await verifyJsonTemplate(browser, url);
+    await verifySpaces(browser, url);
+    console.log("Answer search, dependency-filtered questions, trace explanations, tools, draft recovery and mobile layout passed.");
+  } finally {
+    await browser?.close();
+    if (server.exitCode === null) {
+      server.kill("SIGTERM");
+      await once(server, "exit");
+    }
+  }
+}
+
+testWorkspace().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

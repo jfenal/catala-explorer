@@ -1,0 +1,424 @@
+import {useCallback, useEffect, useRef, useState} from "react";
+import {createRoot} from "react-dom/client";
+import {api, dependencies, prepareReplay} from "./api.js";
+import {Answers, Explanation, neededInputs, outputNodes, useAnswerDetails} from "./answer-view.jsx";
+import {AppearanceControls} from "./appearance.jsx";
+import {ConfiguredWorkflows, EndToEnd, ObservedCalls, useRequest} from "./browser-views.jsx";
+import {CompilerExperiments, StaticExceptions} from "./compiler-experiments.jsx";
+import {summarize} from "./evidence.js";
+import {Graph} from "./graph-view.jsx";
+import {CaseComparison} from "./case-comparison.jsx";
+import {ReplayComparison} from "./replay-comparison.jsx";
+import {ReplayExperiments} from "./replay-experiments.jsx";
+import {Facts, Inspector, replayInputs, useReplay} from "./replay.jsx";
+import {Button, Code, Disclosure, Select} from "./ui.jsx";
+import {CorpusBrowse, CorpusHome, WorkspaceLink, useFind} from "./workspace-home.jsx";
+import {changedPath, draftKey, readRoute, stored, store, workspaceUrl} from "./workspace-state.mjs";
+
+function useLocation() {
+  const [route, setRoute] = useState(() => readRoute(location.search));
+  useEffect(() => {
+    const pop = () => setRoute(readRoute(location.search));
+    window.addEventListener("popstate", pop);
+    return () => window.removeEventListener("popstate", pop);
+  }, []);
+  const navigate = (next, replace = false) => {
+    const url = workspaceUrl(next);
+    if (location.pathname + location.search !== url) {
+      window.history[replace ? "replaceState" : "pushState"](null, "", url);
+      setRoute(readRoute(location.search));
+    }
+  };
+  return [route, navigate];
+}
+
+function Masthead({id, corpora, onCorpus, onHome, onFind, onBrowse, browse, findButton}) {
+  return <header className="pf-v6-c-masthead pf-m-display-inline-on-md">
+    <div className="pf-v6-c-masthead__main">
+      <div className="pf-v6-c-masthead__brand pf-v6-l-flex pf-m-gap-sm">
+        <Button variant="link" onClick={onHome}>Catala Explorer</Button>
+        <Button variant={browse ? "primary" : "secondary"} disabled={!id} aria-current={browse ? "page" : undefined}
+          onClick={onBrowse}>Browse corpus</Button>
+      </div>
+    </div>
+    <div className="pf-v6-c-masthead__content">
+      <div className="pf-v6-c-toolbar pf-m-static pf-m-compact"><div className="pf-v6-c-toolbar__content">
+        <div className="pf-v6-c-toolbar__content-section">
+          <div className="pf-v6-c-toolbar__item"><button ref={findButton} type="button" className="pf-v6-c-button pf-m-secondary pf-m-small"
+            aria-keyshortcuts="Control+k Meta+k" onClick={onFind}>Find</button></div>
+          <div className="pf-v6-c-toolbar__group pf-m-align-end">
+            <div className="pf-v6-c-toolbar__item"><AppearanceControls/></div>
+            <div className="pf-v6-c-toolbar__item">
+              <Select id="corpus" label="Corpus" hideLabel value={id} disabled={!corpora} onChange={onCorpus}
+                options={Object.entries(corpora ?? {}).map(([key, corpus]) => [key, corpus.title])}/>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </div>
+  </header>;
+}
+
+function Structure({id, catalog, active, onOpen, preferences, corpora, workflows, space, layer, setLayer, selected, setSelected, direction, setDirection}) {
+  const scope = active.auto?.discovery.scope ?? active.demo.scope;
+  const file = active.auto?.file ?? catalog.scenario_entry ?? catalog.entry;
+  const {data: graph, error} = useRequest(["end", "analysis"].includes(layer) ? file : null, () => dependencies(id, file));
+  const signature = active.auto?.discovery ?? active.demo;
+  const layers = [["dependencies", "Declared dependencies"], ["order", catalog.configured_workflows ? "Configured order" : "Dependency order"], ["calls", "Observed calls"],
+    ["end", "End-to-end"], ["analysis", "Compiler tools"]];
+  const variable = signature.nodes.find(item => item.id === selected);
+  const excerpt = active.current?.nodes[selected]?.source;
+  const onGraph = (nextFile, nextScope, nextSpace) => {
+    if (nextScope?.startsWith("@")) setLayer("end");
+    else onOpen({file: nextFile, scope: nextScope, space: nextSpace, tab: "structure"});
+  };
+  return <section id="scope-structure" aria-label="Structure" className="pf-v6-l-stack pf-m-gutter">
+    <Select id="structure-layer" label="Layer" options={layers} value={layer} onChange={setLayer}/>
+    {layer === "dependencies" && <div className="pf-v6-l-stack pf-m-gutter">
+      <Graph graph={{...signature, static: true}} label="Declared dependency graph" direction={direction}
+        selected={selected} onSelect={setSelected} onDirectionChange={setDirection} roomy/>
+      {variable && active.auto && <StaticExceptions {...{id, file, scope}} variable={variable.title} observedSource={excerpt}/>}
+      {excerpt?.text && <section aria-label="Source excerpt">
+        <p>{excerpt.file}:{excerpt.line}</p><Code>{excerpt.text}</Code>
+      </section>}
+    </div>}
+    {layer === "order" && (catalog.configured_workflows
+      ? <ConfiguredWorkflows key={space ?? id} {...{workflows, space, onGraph}} metadata={preferences}/>
+      : <section><h2 className="pf-v6-c-title pf-m-lg">Dependency order</h2>
+        <ol className="pf-v6-c-list">{Object.entries(Object.groupBy(signature.nodes, node => node.column)).sort(([a], [b]) => Number(a) - Number(b))
+          .map(([level, nodes]) => <li key={level}>{nodes.map(node => node.title).join(", ")}</li>)}</ol>
+      </section>)}
+    {layer === "calls" && <ObservedCalls calls={active.current?.calls}/>}
+    {layer === "end" && (graph ? <EndToEnd {...{id, file, graph, onGraph}}/> : <p>{error?.message ?? "Reading dependencies…"}</p>)}
+    {layer === "analysis" && (graph ? <CompilerExperiments {...{id, file, graph, active, corpora, onGraph, scope}}/>
+      : <p>{error?.message ?? "Reading dependencies…"}</p>)}
+  </section>;
+}
+
+function saveSnapshot(key, name, facts) {
+  const snapshot = {id: crypto.randomUUID(), name, facts};
+  store(key, [...stored(key, []), snapshot]);
+  return snapshot;
+}
+
+function Workspace({id, catalog, route, data, corpora, navigate, onOpen, results, preferences, workflows, space}) {
+  const [active, setActive] = useState(() => {
+    const {demo, auto, example, request} = data;
+    const saved = stored("draft:" + draftKey(route), {});
+    return {demo, auto, example, route: request, ...replayInputs(demo, "answer-first:" + draftKey(route)),
+      layout: "hierarchy", selected: demo.outcome, direction: "both",
+      ...saved, revision: 1, revisionKind: "initial", editorRevision: 0};
+  });
+  const control = useReplay(active, setActive);
+  const update = useCallback(change => setActive(change), []);
+  const [focus, setFocus] = useState(null);
+  const [inspector, setInspector] = useState(false);
+  const [diffOutput, setDiffOutput] = useState(null);
+  const [trial, setTrial] = useState(null);
+  const [structureNode, setStructureNode] = useState(null);
+  const [structureDirection, setStructureDirection] = useState("both");
+  const [caseComparisons, setCaseComparisons] = useState([]);
+  const [baselineName, setBaselineName] = useState("");
+  const key = draftKey(route);
+  const [opened, setOpened] = useAnswerDetails(key);
+  const tool = route.tools;
+  const setTool = tools => {
+    navigate({...route, tools});
+    if (tools !== "structure" && tools !== "path") return;
+    requestAnimationFrame(() => {
+      const section = document.getElementById(tools === "structure" ? "scope-structure" : "path-inspection");
+      const main = section?.closest("main");
+      if (!main) return;
+      const answer = main.querySelector('[aria-label="Live answer"]');
+      const space = answer?.getBoundingClientRect().height ?? 0;
+      main.scrollBy(0, section.getBoundingClientRect().top - main.getBoundingClientRect().top - space - 16);
+    });
+  };
+  const candidates = outputNodes(active.demo);
+  const chosen = candidates.filter(node => route.outputs.includes(node.title));
+  const outputs = chosen.length ? chosen : candidates.slice(0, 1);
+  const output = (trial ? candidates : outputs).find(node => node.id === opened);
+  const only = tool === "inputs" || !outputs.length ? undefined : neededInputs(active.demo, outputs, control.missing);
+  const snapshotKey = "snapshots:" + key;
+  const initialKey = "initial:" + key;
+  const activeCase = route.guided ? "guided" : route.example ?? "";
+  const nativeAvailable = !route.guided || results?.scopes.some(item => item.file === route.file && item.scope === route.scope);
+  const availableCases = results?.examples.filter(item => item.key === activeCase || item.scope === route.scope && item.file === route.file) ?? [];
+  const snapshot = stored(snapshotKey, []).find(item => item.id === route.baseline);
+  const firstFacts = useRef(stored(initialKey, null));
+  const baselineFacts = snapshot?.facts ?? firstFacts.current;
+  const baselineRequest = baselineFacts && JSON.stringify([active.route, baselineFacts]);
+  const {data: selectedBaseline, error: baselineError} = useRequest(baselineRequest, () => api(active.route, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(baselineFacts),
+  }));
+  useEffect(() => {
+    if (!active.baseline || firstFacts.current) return;
+    firstFacts.current = active.baseline.facts;
+    store(initialKey, active.baseline.facts);
+  }, [active.baseline, initialKey]);
+  useEffect(() => {
+    if (selectedBaseline) setActive(previous => ({...previous, baseline: selectedBaseline, pinned: Boolean(snapshot)}));
+  }, [selectedBaseline, snapshot?.id]);
+  useEffect(() => {
+    const {values, layout, inputMode} = active;
+    const edited = active.revisionKind === "edit" || stored("draft:" + key, {}).edited;
+    store("draft:" + key, {values, layout, inputMode, edited});
+  }, [key, active.values, active.layout, active.inputMode, active.revisionKind]);
+  useEffect(() => {
+    store("last-baseline:" + key, route.baseline);
+  }, [key, route.baseline]);
+  const scope = active.auto?.discovery.scope;
+  const paths = space ? [space] : workflows.data?.paths ?? [];
+  const configuredPaths = active.layout === "bags" && scope
+    ? [...new Set(paths.flatMap(path => path.stages)
+      .filter(stage => stage.scope === scope && (stage.file === active.auto.file || stage.file === active.auto.discovery.compiled_file))
+      .flatMap(stage => stage.fact_paths ?? []))]
+    : [];
+  const summary = (node, evidence) => summarize(active.demo, active.auto, node, evidence);
+  const focusInput = path => {
+    const name = path.split(".", 1)[0];
+    if (only && !only.has(name)) setTool("inputs");
+    setFocus({path, name});
+  };
+  const select = node => {
+    update(previous => ({...previous, selected: node}));
+    setInspector(Boolean(node));
+  };
+  const inspect = node => {
+    select(node);
+    setTool("path");
+  };
+  const explain = (id, sample = null) => {
+    setTrial(sample);
+    setOpened(id);
+    if (sample) {
+      const {selected} = changedPath(active.demo, sample.baseline, sample.current, id);
+      update(previous => ({...previous, selected}));
+      setDiffOutput(id);
+    } else {
+      setDiffOutput(null);
+    }
+    requestAnimationFrame(() => document.getElementById("answer-reason")?.focus());
+  };
+  const pin = event => {
+    event.preventDefault();
+    if (!active.current || !baselineName.trim() || !control.canPin) return;
+    const saved = saveSnapshot(snapshotKey, baselineName.trim(), active.current.facts);
+    setBaselineName("");
+    store("draft:" + key, {...stored("draft:" + key, {}), edited: false});
+    setActive(previous => ({...previous, baseline: previous.current, pinned: true}));
+    navigate({...route, baseline: saved.id});
+  };
+  const inspection = trial ? {...active, ...trial} : active;
+  const visibleGraph = diffOutput ? changedPath(active.demo, inspection.baseline, inspection.current, diffOutput).graph : active.demo;
+  const editor = only ? {...active, layout: "hierarchy"} : active;
+  return <div className="pf-v6-l-stack pf-m-gutter">
+    <Answers {...{active, outputs, summary, explain, opened: trial ? null : opened}}/>
+    {output && inspection.current && <div id="answer-reason" tabIndex={-1}>
+      {trial && <p>Comparison between two sampled inputs</p>}
+      <Explanation active={inspection} {...{output, summary}} scopeKey={key}/>
+    </div>}
+    {(availableCases.length > 1 || nativeAvailable && availableCases.length === 1) && <div><Select id="scope-cases" label="Cases" value={activeCase}
+      options={[...(nativeAvailable ? [["", "Scope inputs"]] : []), ...availableCases.map(item => [item.key, item.label])]}
+      onChange={next => onOpen({...availableCases.find(item => item.key === next)?.target,
+          file: route.file, scope: route.scope, outputs: route.outputs})}/></div>}
+    <p role="status">{control.status}</p>
+    <div>
+      <Facts active={editor} {...{control, update, focus, configuredPaths, only}} corpus={id} onInput={focusInput} hidePin/>
+    </div>
+    <section aria-label="Scope tools" className="pf-v6-l-stack pf-m-gutter">
+      <Select id="answer-tools" label="More tools" value={tool ?? ""}
+        options={[["", "Choose a tool"], ["inputs", "Show all inputs"], ["structure", "Structure"],
+          ["path", "Path graph"], ["trace", "Raw trace"], ["compare", "Compare to baseline"], ["experiments", "Experiments"]]}
+        onChange={setTool}/>
+      {candidates.length > outputs.length && <Select id="add-output" label="Add another output" value=""
+        options={[["", "Choose another output"], ...candidates.filter(node => !outputs.includes(node)).map(node => [node.title, node.title])]}
+        onChange={next => {if (next) navigate({...route, outputs: [...outputs.map(node => node.title), next]});}}/>}
+      {outputs.length > 1 && <div className="pf-v6-l-flex pf-m-gap-sm">{outputs.map(node =>
+        <Button key={node.id} onClick={() => navigate({...route, outputs: outputs.filter(item => item !== node).map(item => item.title)})}>
+          Remove {node.title}
+        </Button>)}</div>}
+      {tool === "structure" && <Structure {...{id, catalog, active, onOpen, preferences, corpora, workflows}} space={space?.id}
+        layer={route.layer ?? "dependencies"} setLayer={layer => navigate({...route, layer})}
+        selected={structureNode} setSelected={setStructureNode}
+        direction={structureDirection} setDirection={setStructureDirection}/>}
+      {tool === "trace" && <section aria-label="Raw trace">
+        {active.current ? <Code>{JSON.stringify(active.current.calls, null, 2)}</Code> : <p>Run the scope to see the recorded trace.</p>}
+      </section>}
+    </section>
+    {tool === "path" && <section id="path-inspection" tabIndex={-1} aria-label="Path inspection" className="pf-v6-l-stack pf-m-gutter">
+      <div className="pf-v6-l-flex pf-m-gap-sm">
+        {diffOutput && <Button onClick={() => setDiffOutput(null)}>Show full path</Button>}
+      </div>
+      <Graph graph={visibleGraph} label={diffOutput ? "Changed output path" : "Value-flow graph"}
+        selected={active.selected} direction={active.direction} current={inspection.current} baseline={inspection.baseline} {...{summary}}
+        onSelect={select} onDirectionChange={direction => update(previous => ({...previous, direction}))} roomy/>
+      {inspector && <Inspector active={inspection} summary={summary} missing={control.missing} corpus={id} onSelect={node => {
+        if (!visibleGraph.nodes.some(item => item.id === node)) setDiffOutput(null);
+        select(node);
+      }} onInput={focusInput} onUpstream={() => {
+        update(previous => ({...previous, layout: "bags"}));
+        document.getElementById("input-layout")?.focus();
+      }}/>}
+    </section>}
+    {tool === "compare" && <section aria-label="Baselines" className="pf-v6-l-stack pf-m-gutter">
+      <Select id="selected-baseline" label="Baseline" value={route.baseline ?? ""}
+        options={[["", "Initial run"], ...stored(snapshotKey, []).map(item => [item.id, item.name])]}
+        onChange={baseline => navigate({...route, baseline})}/>
+      <form className="pf-v6-l-flex pf-m-align-items-flex-end pf-m-gap-sm" onSubmit={pin}>
+        <div><label htmlFor="baseline-name">Baseline name</label>
+          <span className="pf-v6-c-form-control"><input id="baseline-name" value={baselineName}
+            onChange={event => setBaselineName(event.target.value)} required/></span></div>
+        <button type="submit" className="pf-v6-c-button pf-m-secondary pf-m-small" disabled={!control.canPin || !baselineName.trim()}>Pin baseline</button>
+      </form>
+      {baselineError && <p role="alert">{baselineError.message}</p>}
+      {route.baseline && !snapshot && <p role="status">That baseline is unavailable in this tab.</p>}
+      {caseComparisons.length
+        ? <CaseComparison active={active} cases={caseComparisons} onInspect={inspect} onInput={focusInput}/>
+        : <ReplayComparison active={active} onInspect={inspect} onInput={focusInput}/>}
+    </section>}
+    {tool === "experiments" && <ReplayExperiments active={active} open onInput={focusInput}
+      onTransition={(output, baseline, current) => explain(output, {baseline, current})} onInspect={item => {
+      setCaseComparisons(previous => [...previous, {...item, id: crypto.randomUUID(), route: active.route}]);
+      setTool("compare");
+    }}/>}
+  </div>;
+}
+
+async function loadScope(id, catalog, route) {
+  if (route.guided) {
+    const result = await api("/api/scenario/" + id);
+    return {demo: {...catalog, ...result, nodes: catalog.nodes}, request: "/api/evaluate/" + id};
+  }
+  const [auto, example] = await Promise.all([
+    prepareReplay(id, route.file, route.scope),
+    route.example ? api("/api/examples/" + id + "?" + new URLSearchParams({case: route.example})) : null,
+  ]);
+  if (example && (example.file !== route.file || example.scope !== route.scope)) throw new Error("This case belongs to another scope.");
+  return {demo: {...auto.discovery, native: true, defaults: example?.facts ?? auto.discovery.defaults}, auto,
+    example, request: auto.route};
+}
+
+function indexCorpus(id, catalog) {
+  return Promise.all([
+    api("/api/outline/" + id),
+    api("/api/examples/" + id).then(data => ({cases: data.cases}), error => ({cases: [], warning: error.message})),
+  ]).then(([outline, {cases, warning}]) => {
+    const examples = cases.map(item => ({...item, key: item.id, target: {file: item.file, scope: item.scope, example: item.id}}));
+    if (catalog.scenario_available) {
+      const file = catalog.scenario_entry ?? catalog.entry;
+      examples.unshift({key: "guided", file, scope: catalog.scope, label: catalog.subtitle,
+        target: {file, scope: catalog.scope, guided: true}});
+    }
+    return {...outline, examples, warning};
+  });
+}
+
+function ScopeBreadcrumb({title, route, space, spaceRoute, onHome, onBrowse}) {
+  const divider = <span className="pf-v6-c-breadcrumb__item-divider" aria-hidden="true">›</span>;
+  return <nav aria-label="Breadcrumb" className="pf-v6-c-breadcrumb">
+    <ol className="pf-v6-c-breadcrumb__list">
+      <li className="pf-v6-c-breadcrumb__item pf-v6-u-text-wrap">
+        <button type="button" className="pf-v6-c-breadcrumb__link" onClick={onHome}>{title}</button>
+      </li>
+      {space && <li className="pf-v6-c-breadcrumb__item pf-v6-u-text-wrap">
+        {divider}<WorkspaceLink to={spaceRoute} onNavigate={onBrowse} className="pf-v6-c-breadcrumb__link">
+          {space.label ?? space.id}
+        </WorkspaceLink>
+      </li>}
+      <li className="pf-v6-c-breadcrumb__item pf-v6-u-text-wrap" aria-current="page">
+        {divider}<span className="pf-v6-u-text-break-word">{route.file} / {route.scope}</span>
+      </li>
+    </ol>
+  </nav>;
+}
+
+function App() {
+  const [route, navigate] = useLocation();
+  const search = useRef(null);
+  const findButton = useRef(null);
+  const main = useRef(null);
+  const storage = useRef(new Map());
+  const preferences = useRef({});
+  const [query, setQuery] = useState("");
+  const {data: corpora, error} = useRequest("corpora", () => api("/api/corpora"));
+  const id = Object.hasOwn(corpora ?? {}, route.corpus) ? route.corpus : Object.keys(corpora ?? {})[0];
+  const catalog = corpora?.[id];
+  const resolved = {...route, corpus: id};
+  if (catalog && resolved.guided) {
+    resolved.file ??= catalog.scenario_entry ?? catalog.entry;
+    resolved.scope ??= catalog.scope;
+  }
+  const scopeKey = catalog && !route.browse && (resolved.guided || resolved.file && resolved.scope) ? draftKey(resolved) : null;
+  const workflows = useRequest(catalog?.configured_workflows && (route.browseSpaces || scopeKey) ? id : null,
+    () => api("/api/workflow/" + id));
+  const space = workflows.data?.paths.find(path => path.id === route.space);
+  const inSpace = target => space?.stages.some(stage => stage.file === target.file && stage.scope === target.scope);
+  const activeSpace = inSpace(resolved) ? space : undefined;
+  const spaceRoute = {corpus: id, browse: true, browseSpaces: true, space: space?.id};
+  const index = useRequest(id, () => {
+    if (!storage.current.has(id)) storage.current.set(id, indexCorpus(id, catalog).catch(error => {
+      storage.current.delete(id);
+      throw error;
+    }));
+    return storage.current.get(id);
+  });
+  const opened = useRequest(scopeKey, () => loadScope(id, catalog, resolved));
+  const [recents, setRecents] = useState(() => stored("recent", []));
+  const onOpen = next => {
+    const sameScope = scopeKey && next.file === resolved.file && next.scope === resolved.scope;
+    const target = {corpus: id, file: next.file, scope: next.scope, example: next.example, guided: next.guided,
+      outputs: next.outputs, tools: next.tools ?? (next.tab === "structure" ? "structure" : null),
+      space: next.space ?? (sameScope || inSpace(next) ? route.space : null)};
+    const identity = draftKey(target);
+    const list = [target, ...recents.filter(item => draftKey(item) !== identity)].slice(0, 8);
+    setRecents(list);
+    store("recent", list);
+    navigate({...target, baseline: stored("last-baseline:" + identity, null)});
+    main.current?.focus();
+    main.current?.scrollTo(0, 0);
+    main.current?.parentElement?.scrollTo(0, 0);
+  };
+  const onHome = () => {setQuery(""); navigate({corpus: id});};
+  const onBrowse = (target = {corpus: id, browse: true}) => {
+    navigate(target);
+    main.current?.focus();
+    main.current?.scrollTo(0, 0);
+    main.current?.parentElement?.scrollTo(0, 0);
+  };
+  const onFind = () => {
+    if (scopeKey || route.browse) navigate({corpus: id});
+    requestAnimationFrame(() => search.current?.focus());
+  };
+  useFind(onFind);
+  const recent = recents.filter(item => item.corpus === id);
+  return <div className="pf-v6-c-page">
+    <div className="pf-v6-c-skip-to-content"><a className="pf-v6-c-button pf-m-primary" href="#main-content">Skip to content</a></div>
+    <Masthead {...{id, corpora, onHome, onFind, findButton}} browse={route.browse}
+      onBrowse={() => onBrowse(route.browseSpaces || activeSpace ? spaceRoute : undefined)}
+      onCorpus={corpus => {setQuery(""); navigate({corpus, browse: route.browse,
+        browseSpaces: route.browseSpaces && corpora[corpus].configured_workflows});}}/>
+    <div className="pf-v6-c-page__main-container">
+      <main ref={main} id="main-content" className="pf-v6-c-page__main" tabIndex={-1}>
+        <section className="pf-v6-c-page__main-section">
+          {catalog ? <div className="pf-v6-l-stack pf-m-gutter">
+            {scopeKey && <ScopeBreadcrumb title={catalog.title} route={resolved} space={activeSpace}
+              {...{spaceRoute, onHome, onBrowse}}/>}
+            {!route.browse && recent.length > 0 && <div><Select id="recent-scopes" label="Recent scopes" value=""
+              options={[["", "Choose a recent scope"], ...recent.map(item => [draftKey(item), item.scope + (stored("draft:" + draftKey(item), {}).edited ? " · Draft" : "")])]}
+              onChange={key => {const target = recent.find(item => draftKey(item) === key); if (target) onOpen(target);}}/></div>}
+            {route.browse ? <CorpusBrowse key={id} {...{id, catalog, route, onOpen, onBrowse, workflows}} {...index}/>
+              : !scopeKey ? <CorpusHome {...{id, catalog, query, setQuery, onOpen}} {...index}
+              searchRef={search} returnFocus={() => findButton.current?.focus()}/>
+              : opened.error ? <div role="alert"><p>Scope unavailable</p><Code>{opened.error.message}</Code></div>
+                : !opened.data ? <p role="status">Reading the scope from Catala…</p>
+                  : <Workspace key={scopeKey} {...{id, catalog, corpora, navigate, onOpen, workflows}} route={resolved}
+                    data={opened.data} results={index.data} preferences={preferences.current} space={activeSpace}/>}
+          </div> : <p role="status">{error?.message ?? (corpora ? "No Catala corpora found." : "Loading corpora…")}</p>}
+        </section>
+      </main>
+    </div>
+  </div>;
+}
+
+createRoot(document.getElementById("root")).render(<App/>);

@@ -1,0 +1,461 @@
+import {Fragment, useId, useLayoutEffect, useRef, useState} from "react";
+import {matchLineResults} from "./line-results.mjs";
+import {diffFields} from "./replay-comparison.mjs";
+import {Button, Code, CompactControl, Disclosure, identifierLabel, inputGrid, InputType, NativeSelect} from "./ui.jsx";
+
+const fullRow = "pf-v6-l-grid__item pf-m-12-col";
+
+function resolve(root, schema) {
+  const seen = new Set();
+  while (schema?.$ref?.startsWith("#/") && !seen.has(schema.$ref)) {
+    seen.add(schema.$ref);
+    schema = schema.$ref.slice(2).split("/").reduce(
+      (value, key) => value?.[key.replaceAll("~1", "/").replaceAll("~0", "~")], root);
+  }
+  return schema ?? {};
+}
+
+function cases(schema) {
+  const variants = (schema.oneOf ?? []).map(branch => {
+    const keys = Object.keys(branch.properties ?? {});
+    if (branch.enum?.length === 1 && typeof branch.enum[0] === "string") {
+      return {tag: branch.enum[0]};
+    }
+    if (keys.length === 1 && branch.required?.includes(keys[0])) {
+      return {tag: keys[0], payload: branch.properties[keys[0]]};
+    }
+    return null;
+  });
+  return variants.length && variants.every(Boolean) ? variants : [];
+}
+
+function optionalCases(schema) {
+  const [bare, wrapper] = schema.oneOf ?? [];
+  if (schema.oneOf?.length !== 2 || !wrapper?.oneOf) return null;
+  const records = wrapper.oneOf.filter(branch => branch.enum || branch.required?.length);
+  const variants = cases({oneOf: records});
+  const payload = variants.find(variant => variant.payload);
+  const absent = variants.find(variant => !variant.payload);
+  if (variants.length !== 2 || !payload || !absent
+      || JSON.stringify(payload.payload) !== JSON.stringify(bare)) return null;
+  return {variants, payload, absent};
+}
+
+function numericString(schema) {
+  const types = (schema.oneOf ?? []).map(branch => branch.type);
+  return types.includes("string") && types.some(type => type === "number" || type === "integer")
+    && types.every(type => ["string", "number", "integer"].includes(type));
+}
+
+export function inputProperties(schema) {
+  return resolve(schema, schema).properties ?? {};
+}
+
+const templateHole = "…";
+
+function templateBlock(open, close, entries, depth) {
+  if (!entries.length) return open + close;
+  const indent = "  ".repeat(depth);
+  return open + "\n" + entries.map(entry => indent + "  " + entry).join(",\n") + "\n" + indent + close;
+}
+
+function renderTemplate(root, spec, depth = 0, ancestors = new Set()) {
+  const shape = resolve(root, spec);
+  if (depth >= 8 || ancestors.has(shape)) return templateHole;
+  const seen = new Set(ancestors).add(shape);
+  if (Object.hasOwn(shape, "default")) return JSON.stringify(shape.default, null, 2).replaceAll("\n", "\n" + "  ".repeat(depth));
+  const optional = optionalCases(shape);
+  if (optional) return renderTemplate(root, optional.payload.payload, depth, seen);
+  if (shape.type === "object" && shape.properties) {
+    const required = new Set(shape.required ?? Object.keys(shape.properties));
+    return templateBlock("{", "}", Object.entries(shape.properties).filter(([key]) => required.has(key))
+      .map(([key, child]) => JSON.stringify(key) + ": " + renderTemplate(root, child, depth + 1, seen)), depth);
+  }
+  if (shape.type === "array" && shape.items) {
+    const count = shape.maxItems === 0 ? 0 : Math.min(8, Math.max(1, shape.minItems ?? 0));
+    return templateBlock("[", "]", Array.from({length: count}, () => renderTemplate(root, shape.items, depth + 1, seen)), depth);
+  }
+  const variant = cases(shape).find(item => item.payload);
+  if (variant) {
+    const field = JSON.stringify(variant.tag) + ": " + renderTemplate(root, variant.payload, depth + 1, seen);
+    return templateBlock("{", "}", [field], depth);
+  }
+  return templateHole;
+}
+
+export function jsonTemplates(root, spec) {
+  if (!spec) return [];
+  const shape = resolve(root, spec);
+  const variants = optionalCases(shape) || Object.hasOwn(shape, "default") ? [] : cases(shape);
+  if (variants.some(variant => variant.payload)) {
+    return variants.map(({tag, payload}) => ({
+      label: tag,
+      text: payload ? templateBlock("{", "}", [JSON.stringify(tag) + ": " + renderTemplate(root, payload, 1)], 0)
+        : JSON.stringify(tag),
+    }));
+  }
+  return [{label: "", text: renderTemplate(root, spec)}];
+}
+
+export function expectedType(root, spec) {
+  const shape = resolve(root, spec);
+  if (shape.title) return identifierLabel(shape.title);
+  if (spec?.$ref?.startsWith("#/")) {
+    return identifierLabel(spec.$ref.split("/").at(-1).replaceAll("~1", "/").replaceAll("~0", "~"));
+  }
+  const optional = optionalCases(shape);
+  if (optional) return `Optional ${expectedType(root, optional.payload.payload)}`;
+  if (shape.type === "array") return `List of ${expectedType(root, shape.items)}`;
+  if (shape.enum) return "Choice";
+  if (cases(shape).length) return "Variant";
+  if (shape.oneOf) return [...new Set(shape.oneOf.map(branch => expectedType(root, branch)))].join(" or ");
+  if (shape.type === "object") return "Record";
+  const type = shape.format ?? shape.type;
+  return typeof type === "string" ? type[0].toUpperCase() + type.slice(1) : "JSON value";
+}
+
+export function validate(root, spec, value) {
+  const schema = resolve(root, spec);
+  if (value === undefined) return false;
+  if (numericString(schema) && typeof value === "string") {
+    const allowsFraction = schema.oneOf.some(option => option.type === "number");
+    return (allowsFraction ? /^[+-]?\d+(?:\.\d+)?$/ : /^[+-]?\d+$/).test(value);
+  }
+  if (schema.oneOf) return schema.oneOf.some(branch => validate(root, branch, value));
+  if (schema.enum && !schema.enum.includes(value)) return false;
+  if (schema.type === "object") {
+    return value !== null && typeof value === "object" && !Array.isArray(value)
+      && (schema.required ?? []).every(key => Object.hasOwn(value, key))
+      && Object.entries(value).every(([key, child]) => !Object.hasOwn(schema.properties ?? {}, key)
+        ? schema.additionalProperties !== false : validate(root, schema.properties[key], child));
+  }
+  if (schema.type === "array") return Array.isArray(value)
+    && value.length >= (schema.minItems ?? 0) && value.length <= (schema.maxItems ?? Infinity)
+    && value.every(item => validate(root, schema.items, item));
+  if (schema.type === "integer" && !Number.isSafeInteger(value)) return false;
+  if (schema.type === "integer" || schema.type === "number") {
+    return Number.isFinite(value) && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
+  }
+  return !schema.type || (schema.type === "null" ? value === null : typeof value === schema.type);
+}
+
+export function acceptsEmptyList(root, spec) {
+  const shape = resolve(root, spec);
+  return shape.type === "array" && validate(root, spec, []);
+}
+
+export function fillEmptyLists(root, spec, value) {
+  const shape = resolve(root, spec);
+  if (shape.type === "object" && value && typeof value === "object" && !Array.isArray(value)) {
+    const properties = shape.properties ?? {};
+    const filled = Object.fromEntries(Object.entries(value).map(([name, child]) => [
+      name, Object.hasOwn(properties, name) ? fillEmptyLists(root, properties[name], child) : child,
+    ]));
+    for (const name of shape.required ?? []) {
+      if (!Object.hasOwn(value, name) && acceptsEmptyList(root, properties[name])) {
+        Object.defineProperty(filled, name, {value: [], enumerable: true});
+      }
+    }
+    return filled;
+  }
+  if (shape.type === "array" && Array.isArray(value)) {
+    return value.map(item => fillEmptyLists(root, shape.items, item));
+  }
+  if (shape.oneOf) {
+    const optional = optionalCases(shape);
+    const variant = (optional?.variants ?? cases(shape))
+      .find(choice => choice.payload && value && Object.hasOwn(value, choice.tag));
+    if (variant) return {...value, [variant.tag]: fillEmptyLists(root, variant.payload, value[variant.tag])};
+    if (optional) return fillEmptyLists(root, optional.payload.payload, value);
+  }
+  return value;
+}
+
+export function missingFields(root, spec, value, path = []) {
+  if (value === undefined) return [path.join(".")];
+  const schema = resolve(root, spec);
+  if (schema.type === "object" && value && typeof value === "object" && !Array.isArray(value)) {
+    const properties = schema.properties ?? {};
+    const names = new Set([...(schema.required ?? []), ...Object.keys(value)]);
+    return [...names].flatMap(name => Object.hasOwn(properties, name)
+      ? missingFields(root, properties[name], value[name], [...path, name]) : []);
+  }
+  if (schema.type === "array" && Array.isArray(value)) {
+    return value.flatMap((item, index) => missingFields(root, schema.items, item, [...path, index]));
+  }
+  if (schema.oneOf && !validate(root, spec, value)) {
+    const optional = optionalCases(schema);
+    const variant = (optional?.variants ?? cases(schema))
+      .find(choice => choice.payload && value && Object.hasOwn(value, choice.tag));
+    if (variant) return missingFields(root, variant.payload, value[variant.tag], [...path, variant.tag]);
+    if (optional) return missingFields(root, optional.payload.payload, value, path);
+  }
+  return [];
+}
+
+function groupSiblings(entries, parent = "") {
+  const groups = new Map();
+  for (const [name, schema] of entries) {
+    const token = name.slice(parent.length).split(/[_-]/, 1)[0];
+    const member = [name, schema];
+    if (!groups.has(token)) groups.set(token, []);
+    groups.get(token).push(member);
+  }
+  return [...groups].flatMap(([token, members]) => {
+    if (!token || members.length < 2) return members.map(([name, schema]) => ({name, schema}));
+    const prefix = parent + token;
+    const children = groupSiblings(members, prefix + "_");
+    return [{name: prefix, children}];
+  });
+}
+
+function updateAt(value, path, next) {
+  if (!path.length) return next;
+  const [key, ...rest] = path;
+  const copy = typeof key === "number" ? [...(Array.isArray(value) ? value : [])]
+    : {...(value && typeof value === "object" && !Array.isArray(value) ? value : {})};
+  const child = updateAt(Object.hasOwn(copy, key) ? copy[key] : undefined, rest, next);
+  if (child === undefined) delete copy[key];
+  else Object.defineProperty(copy, key, {value: child, writable: true, enumerable: true, configurable: true});
+  return copy;
+}
+
+function seed(root, spec) {
+  const schema = resolve(root, spec);
+  if (Object.hasOwn(schema, "default")) return structuredClone(schema.default);
+  if (schema.type === "object") return {};
+  if (schema.type === "array") return [];
+  return null;
+}
+
+function Choices({choices, placeholder, ...control}) {
+  return <NativeSelect {...control}>
+    <option value="">{placeholder}</option>
+    {choices.map(tag => <option key={tag} value={tag}>{identifierLabel(tag)}</option>)}
+  </NativeSelect>;
+}
+
+function Branch({label, type, children, inputName, inputPath}) {
+  return <Disclosure title={<><span>{identifierLabel(label)}</span>{type && <InputType type={type}/>}</>}
+    className={`${fullRow} pf-v6-u-text-break-word`} data-input-name={inputName} data-input-path={inputPath} open>
+    <div className="pf-v6-u-ml-sm">{children}</div>
+  </Disclosure>;
+}
+
+function Members({groups, path, required, editor}) {
+  return <div className={inputGrid}>
+    {groups.map(entry => entry.children
+      ? <Branch key={entry.name} label={entry.name}>
+        <Members groups={entry.children} path={path} required={required} editor={editor}/>
+      </Branch>
+      : <Field key={entry.name} name={entry.name} spec={entry.schema} path={[...path, entry.name]}
+        required={required.includes(entry.name)} editor={editor}/>)}
+  </div>;
+}
+
+function Field({name, spec, path, required, editor, inTable}) {
+  const {schema, read, write} = editor;
+  const shape = resolve(schema, spec);
+  const inputPath = path.join(".");
+  const type = expectedType(schema, spec);
+  const typeId = useId();
+  const inputName = path.length === 1 ? name : undefined;
+  const stored = path.slice(1).reduce((parent, child) => parent && Object.hasOwn(parent, child)
+    ? parent[child] : undefined, read(path[0]));
+  const put = next => write(path[0], updateAt(read(path[0]), path.slice(1), next));
+  const optional = optionalCases(shape);
+  const variants = optional?.variants ?? cases(shape);
+  if (variants.length) {
+    const tagged = variants.find(option => option.payload ? stored && Object.hasOwn(stored, option.tag) : stored === option.tag);
+    const canBeBare = optional && !tagged && stored !== undefined;
+    const blank = stored === null || stored && typeof stored === "object" && !Array.isArray(stored)
+      && !Object.keys(stored).length;
+    const current = tagged ?? (canBeBare ? blank ? optional.absent : optional.payload : null);
+    return <div data-input-name={inputName} data-input-path={inputPath}
+      className={`pf-v6-l-stack${current?.payload ? ` ${fullRow}` : ""}`}>
+      <div><strong className="pf-v6-u-text-break-word">{identifierLabel(name)}</strong><InputType id={typeId} type={type}/></div>
+      <Choices compact choices={variants.map(option => option.tag)} placeholder={required ? "Choose a variant" : "Omit"}
+        aria-label={inputPath} aria-describedby={typeId} value={current?.tag ?? ""} onChange={event => {
+          const option = variants.find(candidate => candidate.tag === event.target.value);
+          put(option?.payload ? {[option.tag]: seed(schema, option.payload)} : option?.tag);
+        }}/>
+      {current?.payload && <Field key={current.tag} name={current.tag} spec={current.payload}
+        path={canBeBare ? path : [...path, current.tag]} required editor={editor}/>}
+    </div>;
+  }
+  if (shape.type === "object" && shape.properties) {
+    return <Branch label={name} type={type} inputName={inputName} inputPath={inputPath}>
+      <Members groups={groupSiblings(Object.entries(shape.properties))} path={path}
+        required={shape.required ?? []} editor={editor}/>
+      {!required && <Button onClick={() => put(undefined)}>Omit record</Button>}
+    </Branch>;
+  }
+  if (shape.type === "array" && shape.items) {
+    return <Branch label={name} type={type} inputName={inputName} inputPath={inputPath}>
+      <ListEditor item={shape.items} path={path} required={required} allowsEmpty={acceptsEmptyList(schema, spec)}
+        editor={editor} stored={stored} put={put}/>
+    </Branch>;
+  }
+  return <Leaf name={name} type={type} typeId={typeId} shape={shape} inputName={inputName} inputPath={inputPath} required={required}
+    inTable={inTable} stored={stored} put={put}/>;
+}
+
+function Leaf({name, type, typeId, shape, inputName, inputPath, required, inTable, stored, put}) {
+  const exact = numericString(shape);
+  const date = shape.format === "date" || shape.oneOf?.some(option => option.type === "string"
+    && (option.format === "date" || option.description?.includes("YYYY-MM-DD")));
+  const enumValues = shape.enum?.every(item => typeof item === "string") ? shape.enum : null;
+  const boolean = shape.type === "boolean";
+  const number = shape.type === "integer" || shape.type === "number";
+  const string = shape.type === "string" || exact || (date && typeof stored !== "object");
+  const displayed = stored === undefined || stored === null && (string || number) ? ""
+    : string || number || boolean || enumValues ? String(stored) : JSON.stringify(stored);
+  // Keep the text of incomplete JSON and preserve formatting while the user is typing.
+  const [draft, setDraft] = useState(null);
+  const handle = event => {
+    const control = event.target;
+    const raw = control.value;
+    let next;
+    try {
+      next = raw === "" && (!required || date || exact || number) ? undefined
+        : boolean ? raw === "" ? undefined : raw === "true"
+          : exact || string || enumValues ? raw : JSON.parse(raw);
+      control.setCustomValidity("");
+    } catch {
+      control.setCustomValidity("Enter a value that matches this Catala type.");
+      next = undefined;
+    }
+    setDraft({raw, canonical: JSON.stringify(next)});
+    put(next);
+  };
+  const props = {
+    "aria-label": inputPath, "aria-required": required || undefined, "aria-describedby": typeId,
+    value: draft?.canonical === JSON.stringify(stored) && draft ? draft.raw : displayed,
+    onChange: handle, onBlur: () => setDraft(null),
+  };
+  const control = <span className="pf-v6-c-form-control">
+    {string || number ? <input {...props} type={date ? "date" : "text"} inputMode={number || exact ? "decimal" : undefined}/>
+      : <textarea {...props}/>}
+  </span>;
+  return <label data-input-name={inputName} data-input-path={inputPath} className="pf-v6-l-stack">
+    <span className="pf-v6-u-text-break-word">
+      {!inTable && identifierLabel(name)}<InputType id={typeId} type={type} hidden={inTable}/>
+    </span>
+    {boolean || enumValues
+      ? <Choices compact choices={boolean ? ["true", "false"] : enumValues} placeholder={required ? "Choose a value" : "Omit"} {...props}/>
+      : !inTable && (date || number || exact) ? <CompactControl>{control}</CompactControl> : control}
+  </label>;
+}
+
+function ListEditor({item, path, required, allowsEmpty, editor, stored, put}) {
+  const rows = Array.isArray(stored) ? stored : [];
+  const [revision, setRevision] = useState(0);
+  const [filter, setFilter] = useState("");
+  const [sort, setSort] = useState(null);
+  const filterId = useId();
+  const shape = resolve(editor.schema, item);
+  const columns = shape.type === "object" ? Object.entries(shape.properties ?? {}) : [];
+  const submitted = path.reduce((value, key) => value?.[key], editor.replay?.facts);
+  const observed = columns.length && submitted && !diffFields(submitted, rows).length
+    ? matchLineResults(submitted, editor.replay.calls?.outputs) : null;
+  const needle = filter.trim().toLocaleLowerCase();
+  const valueText = value => typeof value === "string" ? value : JSON.stringify(value) ?? "";
+  const visible = rows.map((row, index) => ({row, index})).filter(({row}) =>
+    !needle || valueText(row).toLocaleLowerCase().includes(needle));
+  if (sort) {
+    visible.sort((a, b) => sort.direction * valueText(a.row?.[sort.key])
+      .localeCompare(valueText(b.row?.[sort.key]), undefined, {numeric: true}));
+  }
+  const replaceRows = next => {
+    put(next);
+    setRevision(value => value + 1);
+  };
+  const remove = index => replaceRows(rows.filter((_, position) => position !== index));
+  const duplicate = index => replaceRows(rows.toSpliced(index + 1, 0, structuredClone(rows[index])));
+  const move = (index, offset) => {
+    const next = rows.slice();
+    [next[index], next[index + offset]] = [next[index + offset], next[index]];
+    replaceRows(next);
+  };
+  return <div className="pf-v6-l-stack pf-m-gutter">
+    {columns.length > 0 && rows.length > 1 && <div>
+      <label htmlFor={filterId}>Filter rows</label>
+      <span className="pf-v6-c-form-control">
+        <input id={filterId} type="search" value={filter} onChange={event => setFilter(event.target.value)}/>
+      </span>
+    </div>}
+    {columns.length ? <div className="pf-v6-c-scroll-inner-wrapper">
+      <table className="pf-v6-c-table pf-m-compact" aria-label={path.join(".")}>
+        <thead><tr>
+          <th scope="col">Row</th>
+          {columns.map(([key, spec]) => <th key={key} scope="col"
+            aria-sort={sort?.key === key ? sort.direction > 0 ? "ascending" : "descending" : undefined}>
+            {rows.length > 1 ? <Button variant="link" onClick={() => setSort(previous =>
+              ({key, direction: previous?.key === key ? -previous.direction : 1}))}>{identifierLabel(key)}</Button> : identifierLabel(key)}
+            <InputType type={expectedType(editor.schema, spec)}/>
+          </th>)}
+          {observed && <th scope="col">Matching output row</th>}
+          <th scope="col">Actions</th>
+        </tr></thead>
+        <tbody key={revision}>{visible.map(({index}) => <tr key={index}>
+          <th scope="row">{index + 1}</th>
+          {columns.map(([key, spec]) => <td key={key}>
+            <Field name={key} spec={spec} path={[...path, index, key]} editor={editor}
+              required={(shape.required ?? []).includes(key)} inTable/>
+          </td>)}
+          {observed && <td><Disclosure title={observed.outputPath.join(".") || "Scope output"}>
+            <p>Matched on {observed.field}.</p>
+            <Code>{JSON.stringify(observed.results[index], null, 2)}</Code>
+          </Disclosure></td>}
+          <td><div className="pf-v6-l-flex pf-m-gap-sm">
+            <Button aria-label={`Remove row ${index + 1}`} onClick={() => remove(index)}>Remove</Button>
+            <Button aria-label={`Duplicate row ${index + 1}`} onClick={() => duplicate(index)}>Duplicate</Button>
+            {rows.length > 1 && <>
+              <Button aria-label={`Move row ${index + 1} up`} disabled={index === 0} onClick={() => move(index, -1)}>↑</Button>
+              <Button aria-label={`Move row ${index + 1} down`} disabled={index === rows.length - 1} onClick={() => move(index, 1)}>↓</Button>
+            </>}
+          </div></td>
+        </tr>)}</tbody>
+      </table>
+    </div> : <Fragment key={revision}>{rows.map((_, index) => <div key={index}>
+      <Field name={String(index + 1)} spec={item} path={[...path, index]} required editor={editor}/>
+      <Button onClick={() => remove(index)}>Remove item {index + 1}</Button>
+    </div>)}</Fragment>}
+    <div className="pf-v6-l-flex pf-m-gap-sm">
+      <Button onClick={() => put([...rows, seed(editor.schema, item)])}>{columns.length ? "Add row" : "Add item"}</Button>
+      {allowsEmpty && !required && !Array.isArray(stored) && <Button onClick={() => put([])}>Use empty list</Button>}
+      {!required && Array.isArray(stored) && <Button onClick={() => {put(undefined); setRevision(value => value + 1);}}>
+        Omit list
+      </Button>}
+    </div>
+  </div>;
+}
+
+export function InputEditor({schema, layout, upstream, read, write, focus, revision, replay, only}) {
+  const container = useRef(null);
+  const root = resolve(schema, schema);
+  const entries = Object.entries(root.properties ?? {}).filter(([name]) => !only || only.has(name));
+  const editor = {schema, read, write, replay};
+  const bags = [
+    ["Upstream inputs", entries.filter(([name]) => upstream.has(name))],
+    ["Other inputs", entries.filter(([name]) => !upstream.has(name))],
+  ];
+  useLayoutEffect(() => {
+    if (!focus || layout === "json") return;
+    const path = CSS.escape(focus.path);
+    const target = container.current.querySelector(`[data-input-path="${path}"]`)
+      ?? container.current.querySelector(`[data-input-name="${CSS.escape(focus.name)}"]`);
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    for (let ancestor = target?.parentElement?.closest("details"); ancestor; ancestor = ancestor.parentElement.closest("details")) {
+      ancestor.open = true;
+    }
+    target?.querySelector("summary, input, select, textarea")?.focus();
+  }, [focus, layout]);
+  if (layout === "json") return null;
+  return <div ref={container} id="structured-inputs">
+    {layout === "bags" ? bags.filter(([, items]) => items.length).map(([name, items]) =>
+      <Branch key={name} label={name}>
+        <Members key={revision} groups={groupSiblings(items)} path={[]} required={root.required ?? []} editor={editor}/>
+      </Branch>) : <Members key={revision} groups={groupSiblings(entries)} path={[]} required={root.required ?? []} editor={editor}/>}
+  </div>;
+}

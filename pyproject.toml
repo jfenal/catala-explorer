@@ -1,0 +1,44 @@
+[project]
+name = "catala-explorer"
+version = "0.1.0"
+requires-python = ">=3.11"
+
+[dependency-groups]
+dev = [
+    "basedpyright",
+    "coverage",
+    "mypy",
+    "pre-commit==4.7.0",
+    "ruff==0.12.2",
+]
+
+[tool.uv]
+package = false
+
+[tool.coverage.run]
+source = ["explorer"]
+parallel = true
+patch = ["subprocess"]
+
+[tool.coverage.paths]
+explorer = ["explorer", "*/checkout with spaces/explorer"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+precision = 2
+
+[tool.mypy]
+python_version = "3.11"
+files = ["explorer", "tests"]
+strict = true
+warn_unreachable = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[tool.basedpyright]
+pythonVersion = "3.11"
+include = ["explorer", "tests"]
+typeCheckingMode = "standard"
+failOnWarnings = true
+reportUnnecessaryTypeIgnoreComment = "error"

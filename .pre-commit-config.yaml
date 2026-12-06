@@ -1,0 +1,60 @@
+# Catala Explorer hooks. Install with uv run --locked pre-commit install.
+default_install_hook_types: [pre-commit, pre-push, pre-merge-commit]
+default_stages: [pre-commit]
+fail_fast: true
+
+repos:
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        exclude: ^(package-lock\.json|uv\.lock)$
+
+  - repo: local
+    hooks:
+      - id: leaktk
+        name: LeakTK staged secret scan (when installed)
+        entry: >-
+          sh -c 'if command -v leaktk >/dev/null 2>&1; then
+          exec leaktk hook git.pre-commit; fi'
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: ruff-format
+        name: Python format (ruff, fixer)
+        entry: uv run --locked ruff format
+        language: system
+        files: ^(explorer/|scripts/|tests/).*\.py$
+        stages: [pre-commit, pre-merge-commit]
+
+      - id: ruff
+        name: Python lint (ruff)
+        entry: uv run --locked ruff check
+        language: system
+        files: ^(explorer/|scripts/|tests/).*\.py$
+        stages: [pre-commit, pre-merge-commit]
+
+      - id: markdownlint
+        name: Markdown lint
+        entry: markdownlint-cli2 --no-globs
+        language: system
+        files: \.md$
+
+      - id: quality-gate
+        name: Python tests, coverage and type checks
+        entry: bash scripts/quality-gate.sh
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
+        verbose: true
+
+      - id: browser-gate
+        name: Browser regression tests
+        entry: bash scripts/browser-gate.sh
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
+        verbose: true

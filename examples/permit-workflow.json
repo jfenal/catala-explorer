@@ -1,0 +1,19 @@
+{
+  "spaces": [
+    {
+      "id": "application",
+      "label": "Permit application",
+      "stages": [
+        {"id": "initial", "label": "Initial review", "file": "rules.catala_en", "scope": "PermitReview"},
+        {"id": "final", "label": "Final review", "file": "rules.catala_en", "scope": "PermitPipeline"}
+      ]
+    },
+    {
+      "id": "review",
+      "label": "Independent review",
+      "stages": [
+        {"id": "review", "label": "Independent review", "file": "rules.catala_en", "scope": "PermitReview"}
+      ]
+    }
+  ]
+}

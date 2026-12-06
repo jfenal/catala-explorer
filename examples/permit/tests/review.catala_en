@@ -1,0 +1,13 @@
+> Using Rules
+
+```catala
+#[test]
+declaration scope TestPermitReview:
+  review scope Rules.PermitReview
+
+scope TestPermitReview:
+  definition review.age equals 20
+  definition review.fee equals $25
+  assertion review.eligible
+  assertion review.amount_due = $25
+```

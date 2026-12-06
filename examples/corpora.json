@@ -1,0 +1,27 @@
+{
+  "roots": {
+    "examples": "../catala-examples"
+  },
+  "corpora": {
+    "us": {
+      "root": "examples",
+      "sources": "us_tax_code",
+      "scenario_entry": "us_tax_code/section_121.catala_en",
+      "fixture": "us.catala_en",
+      "fixture_scope": "Scenario"
+    },
+    "fr": {
+      "root": "examples",
+      "sources": "impot_revenu",
+      "scenario_entry": "impot_revenu/impot_revenu.catala_fr",
+      "fixture": "fr.catala_fr",
+      "fixture_scope": "Scenario",
+      "shadow": {
+        "include_dirs": [
+          "impot_revenu"
+        ],
+        "fixture_target": "impot_revenu/tests/explorer_scenario.catala_fr"
+      }
+    }
+  }
+}

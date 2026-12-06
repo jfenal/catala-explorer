@@ -1,0 +1,41 @@
+> Module Rules
+
+# Permit review
+
+A permit can proceed when the applicant meets the minimum age. The fee
+adjustment applies only when the permit can proceed.
+
+```catala
+declaration scope PermitReview:
+  input age content integer
+  input fee content money
+  output eligible condition
+  output amount_due content money
+
+scope PermitReview:
+  definition eligible equals age >= 18
+  definition amount_due equals if eligible then fee else $0
+```
+
+## Two-stage review
+
+The first review establishes the payable fee. The final review consumes that
+amount and returns the result.
+
+```catala
+declaration scope PermitPipeline:
+  input age content integer
+  input fee content money
+  initial scope PermitReview
+  final_review scope PermitReview
+  output eligible condition
+  output amount_due content money
+
+scope PermitPipeline:
+  definition initial.age equals age
+  definition initial.fee equals fee
+  definition final_review.age equals age
+  definition final_review.fee equals initial.amount_due
+  definition eligible equals final_review.eligible
+  definition amount_due equals final_review.amount_due
+```
