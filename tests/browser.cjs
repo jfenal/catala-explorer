@@ -23,14 +23,18 @@ async function testWorkspace() {
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(url + "/?corpus=local-1");
     await page.getByRole("region", {name: "Answer search", exact: true}).waitFor();
-    const assertDesktopWidth = async () => {
+    const assertDesktopWidth = async expanded => {
       const width = await page.getByRole("main").evaluate(main => main.getBoundingClientRect().width);
-      assert.ok(width >= 1300, `Desktop main area should span the page, got ${width}px`);
+      assert.ok(expanded ? width >= 1050 && width < 1300 : width >= 1300,
+        `Desktop main area should fit the sidebar state, got ${width}px`);
       const corpus = await page.getByLabel("Corpus", {exact: true}).boundingBox();
       assert.ok(corpus && corpus.x + corpus.width <= 1440, "The corpus switcher fits in the desktop masthead");
     };
-    await assertDesktopWidth();
-    assert.equal(await page.locator("#app-sidebar").count(), 0);
+    await assertDesktopWidth(true);
+    const sidebarToggle = page.getByRole("button", {name: "Toggle navigation", exact: true});
+    await sidebarToggle.click();
+    await assertDesktopWidth(false);
+    await sidebarToggle.click();
     await page.getByRole("button", {name: "Browse corpus", exact: true}).click();
     const browserView = page.getByRole("region", {name: "Browse corpus", exact: true});
     await browserView.locator("summary").getByText("rules.catala_en", {exact: true}).click();
@@ -51,7 +55,7 @@ async function testWorkspace() {
     await answer.getByRole("heading", {name: "eligible", exact: true}).waitFor();
     assert.equal(await answer.getByRole("heading", {name: "amount_due", exact: true}).count(), 0);
     const questions = page.getByRole("region", {name: "Questions"});
-    await assertDesktopWidth();
+    await assertDesktopWidth(true);
     const age = questions.getByRole("textbox", {name: "age", exact: true});
     const fee = questions.getByRole("textbox", {name: "fee", exact: true});
     await age.fill("20");
@@ -77,12 +81,13 @@ async function testWorkspace() {
     assert.equal(await fee.inputValue(), "25.00");
     await tools.selectOption("trace");
     await page.getByRole("region", {name: "Raw trace"}).getByText(/PermitReview/).waitFor();
-    await tools.selectOption("structure");
-    await page.getByRole("region", {name: "Declared dependency graph", exact: true}).waitFor();
-    const canvas = page.getByRole("region", {name: "Declared dependency graph", exact: true});
+    const navigation = page.getByRole("navigation", {name: "Explorer views", exact: true});
+    await navigation.getByRole("link", {name: "Structure", exact: true}).click();
+    const canvas = page.getByRole("region", {name: "Scope graph", exact: true});
     const graphPanel = canvas.locator("..");
     await graphPanel.getByRole("combobox", {name: "Focus node", exact: true}).selectOption({label: "eligible"});
     const eligible = canvas.getByRole("button", {name: "eligible", exact: true});
+    const eligibleId = await eligible.getAttribute("data-id");
     assert.equal(await eligible.getAttribute("aria-pressed"), "true");
     const sourceAge = canvas.getByRole("button", {name: "age", exact: true});
     await graphPanel.getByRole("button", {name: "Forward →", exact: true}).click();
@@ -92,7 +97,22 @@ async function testWorkspace() {
     await graphPanel.getByLabel("Graph height", {exact: true}).waitFor();
     await graphPanel.getByRole("button", {name: "Fit", exact: true}).waitFor();
 
-    await page.getByLabel("Layer", {exact: true}).selectOption("calls");
+    const arrange = graphPanel.getByRole("button", {name: "Arrange", exact: true});
+    await arrange.click();
+    const link = canvas.locator("path.connector").first();
+    const sourceId = await link.getAttribute("data-source");
+    const sourceNode = canvas.locator(`button[data-id="${sourceId}"]`);
+    const position = () => sourceNode.evaluate(node => Number(node.parentElement.getAttribute("x")));
+    const original = await position();
+    const originalPath = await link.getAttribute("d");
+    await sourceNode.press("ArrowRight");
+    assert.ok(await position() > original);
+    assert.notEqual(await link.getAttribute("d"), originalPath);
+    await navigation.getByRole("link", {name: "Run", exact: true}).click();
+    assert.equal(await arrange.getAttribute("aria-pressed"), "true");
+    assert.ok(await position() > original);
+    assert.equal(await canvas.locator("button[aria-pressed=true]").getAttribute("data-id"), eligibleId);
+    await tools.selectOption("calls");
     await page.getByRole("region", {name: "Observed execution"}).waitFor();
     await page.reload();
     await page.getByRole("region", {name: "Observed execution"}).waitFor();
@@ -109,8 +129,8 @@ async function testWorkspace() {
     await page.getByRole("row").filter({hasText: "TraitementsSalairesFoyerFiscal"})
       .getByRole("button", {name: "revenu_brut_global", exact: true}).click();
     await answer.getByRole("heading", {name: "revenu_brut_global", exact: true}).waitFor();
-    await tools.selectOption("structure");
-    const graph = page.getByRole("region", {name: "Declared dependency graph", exact: true});
+    await navigation.getByRole("link", {name: "Structure", exact: true}).click();
+    const graph = page.getByRole("region", {name: "Scope graph", exact: true});
     const node = graph.getByRole("button", {name: "revenu_brut_global", exact: true});
     const before = (await node.boundingBox()).height;
     await graph.locator("..").getByRole("button", {name: "Zoom in", exact: true}).click();

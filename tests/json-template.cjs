@@ -14,11 +14,6 @@ module.exports = async function verifyJsonTemplate(browser, url) {
     const initial = page.waitForResponse(evaluation);
     await page.goto(url + "/?" + new URLSearchParams({corpus: "us", file, scope}));
     await page.getByLabel("Corpus", {exact: true}).locator('option[value="us"]').waitFor({state: "attached"});
-    if (await page.locator("#app-sidebar").count()) {
-      await page.getByLabel("Source file", {exact: true}).selectOption(file);
-      await page.getByLabel("Graph", {exact: true}).selectOption(scope);
-      await page.getByRole("button", {name: "Simulate scope", exact: true}).click();
-    }
     await initial;
     const tools = page.getByRole("combobox", {name: "More tools", exact: true});
     if (await tools.count()) await tools.selectOption("inputs");

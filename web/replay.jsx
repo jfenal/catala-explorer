@@ -346,12 +346,12 @@ export function Inspector({active, summary, onSelect, onInput, onUpstream, corpu
       {!node ? <p>Select a guided-path node to inspect its evidence.</p> : <>
         <h3 className="pf-v6-c-title pf-m-lg pf-v6-u-text-break-word">{node.title}</h3>
         <p>{node.detail}</p>
-        {node.field ? <div><Button onClick={() => onInput(node.field)}>Edit this input</Button></div>
+        {onInput && (node.field ? <div><Button onClick={() => onInput(node.field)}>Edit this input</Button></div>
           : demo.native && <div className="pf-v6-l-stack pf-m-gutter">
             <div><Button onClick={onUpstream}>Show upstream inputs</Button></div>
             {next && <p>Possible upstream input <Button variant="link" onClick={() => onInput(next)}>{next}</Button></p>}
-          </div>}
-        {now && old && <>
+          </div>)}
+        {now && old && <section aria-label="Node values" className="pf-v6-l-stack pf-m-gutter">
           <div><span className={`pf-v6-c-label pf-m-${now.status === "open" ? "green" : now.status === "closed" ? "orange" : "grey"}`}
             data-status={now.status}><span className="pf-v6-c-label__content">{statuses[now.status]}</span></span></div>
           <section aria-labelledby={comparisonId}>
@@ -372,33 +372,45 @@ export function Inspector({active, summary, onSelect, onInput, onUpstream, corpu
             <Disclosure title="Incoming values"><Code>{JSON.stringify({baseline: old.inputs, current: now.inputs}, null, 2)}</Code></Disclosure>}
           {!inlineOutput && (typeof now.value === "object" || summary(node, now) !== format(now.value, node.currency, demo.locale)) &&
             <Disclosure title="Trace values"><Code>{JSON.stringify({baseline: old.value, current: now.value}, null, 2)}</Code></Disclosure>}
-        </>}
-        {[["Upstream", "target", "source"], ["Downstream", "source", "target"]].map(([label, match, lookup]) => {
-          const edges = demo.edges.filter(edge => edge[match] === node.id);
-          return edges.length > 0 && <section key={label} className="pf-v6-l-stack">
-            <h3 className="pf-v6-c-title pf-m-md">{label}</h3>
-            {edges.map((edge, index) => {
-              const connected = demo.nodes.find(item => item.id === edge[lookup]);
-              const path = edgeState(edge, current);
-              return <div key={index}><Button variant="link" onClick={() => onSelect(connected.id)}>
-                {connected.title}{edge.label ? " · " + edge.label : ""}
-                {path === "inactive" ? " · inactive" : path === "unknown" ? " · undetermined" : ""}
-              </Button></div>;
-            })}
-          </section>;
-        })}
-        {node.kind === "output" && <ExplainOutput {...{demo, node, current, onSelect}}/>}
-        {active.auto && <StaticExceptions id={corpus} file={active.auto.file} scope={active.auto.discovery.scope}
-          variable={node.title} observedSource={source}/>}
-        {source && <Disclosure title="Source rule">
-          {source.heading && <p>{source.heading}</p>}
-          <p className="pf-v6-u-text-break-word">{source.file}:{source.line}</p>
-          <Code>{source.text.split("\n").map((line, index) => {
-            const number = source.first + index;
-            const text = `${number}  ${line}\n`;
-            return number === source.line ? <mark key={number}>{text}</mark> : text;
-          })}</Code>
-        </Disclosure>}
+        </section>}
+        <section aria-label="Node dependencies" className="pf-v6-l-stack pf-m-gutter">
+          {[["Upstream", "target", "source", "backward"], ["Downstream", "source", "target", "forward"]].map(([label, match, lookup, direction]) => {
+            const edges = demo.edges.filter(edge => edge[match] === node.id);
+            const farther = [...walk(demo.edges, node.id, direction).visited].filter(([, depth]) => depth > 1);
+            return edges.length > 0 && <section key={label} className="pf-v6-l-stack">
+              <h3 className="pf-v6-c-title pf-m-md">{label}</h3>
+              {edges.map((edge, index) => {
+                const connected = demo.nodes.find(item => item.id === edge[lookup]);
+                const path = edgeState(edge, current);
+                return <div key={index}><Button variant="link" onClick={() => onSelect(connected.id)}>
+                  {connected.title}{edge.label ? " · " + edge.label : ""}
+                  {path === "inactive" ? " · inactive" : path === "unknown" ? " · undetermined" : ""}
+                </Button></div>;
+              })}
+              {farther.length > 0 && <Disclosure title={`Farther ${label.toLowerCase()}`}>
+                <ul className="pf-v6-c-list pf-m-plain">
+                  {farther.map(([id, depth]) => <li key={id}><Button variant="link" onClick={() => onSelect(id)}>
+                    {demo.nodes.find(item => item.id === id)?.title} · {depth} steps away
+                  </Button></li>)}
+                </ul>
+              </Disclosure>}
+            </section>;
+          })}
+          {node.kind === "output" && <ExplainOutput {...{demo, node, current, onSelect}}/>}
+        </section>
+        {(active.auto || source) && <section aria-label="Node rules" className="pf-v6-l-stack">
+          {active.auto && <StaticExceptions id={corpus} file={active.auto.file} scope={active.auto.discovery.scope}
+            variable={node.title} observedSource={source}/>}
+          {source && <Disclosure title="Source rule">
+            {source.heading && <p>{source.heading}</p>}
+            <p className="pf-v6-u-text-break-word">{source.file}:{source.line}</p>
+            <Code>{source.text.split("\n").map((line, index) => {
+              const number = source.first + index;
+              const text = `${number}  ${line}\n`;
+              return number === source.line ? <mark key={number}>{text}</mark> : text;
+            })}</Code>
+          </Disclosure>}
+        </section>}
       </>}
     </div>
   </aside>;

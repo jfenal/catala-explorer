@@ -95,18 +95,27 @@ function SourceEntries({id, path = "", branch, onOpen}) {
   </ul>;
 }
 
-function SpaceStages({id, space, onOpen}) {
+function SpaceStages({id, space, selected, onBrowse, onOpen}) {
+  const current = useRef(null);
+  useEffect(() => {
+    current.current?.scrollIntoView({block: "nearest"});
+  }, [selected]);
   return <ol className="pf-v6-c-list pf-v6-l-stack pf-m-gutter" aria-label="Ordered stages">
     {space.stages.map((stage, index) => {
       const next = space.stages[index + 1];
-      const scope = {corpus: id, file: stage.file, scope: stage.scope, space: space.id};
-      return <li key={stage.id} className="pf-v6-u-text-break-word">
-        <h3 className="pf-v6-c-title pf-m-lg">{stage.label ?? stage.id}</h3>
+      const scope = {corpus: id, file: stage.file, scope: stage.scope, space: space.id, stage: stage.id};
+      const target = {corpus: id, browse: true, browseSpaces: true, space: space.id, stage: stage.id};
+      return <li key={stage.id} ref={stage.id === selected ? current : null} className="pf-v6-u-text-break-word">
+        <h3 className="pf-v6-c-title pf-m-lg">
+          <WorkspaceLink to={target} onNavigate={onBrowse} aria-current={stage.id === selected ? "step" : undefined}>
+            {stage.label ?? stage.id}
+          </WorkspaceLink>
+        </h3>
         {(stage.file || stage.scope) && <p>{[stage.file, stage.scope].filter(Boolean).join(" / ")}</p>}
         {stage.kind && <p>{stage.kind}</p>}
         {stage.fact_paths?.length > 0 && <p>Fact paths · {stage.fact_paths.join(", ")}</p>}
         {stage.file && stage.scope ? <div className="pf-v6-l-flex pf-m-gap-sm">
-          <WorkspaceLink to={{...scope, tools: "structure"}} onNavigate={onOpen} className="pf-v6-c-button pf-m-link pf-m-small">
+          <WorkspaceLink to={{...scope, tab: "structure"}} onNavigate={onOpen} className="pf-v6-c-button pf-m-link pf-m-small">
             Open scope graph
           </WorkspaceLink>
           <WorkspaceLink to={scope} onNavigate={onOpen} className="pf-v6-c-button pf-m-link pf-m-small">
@@ -128,7 +137,7 @@ function Spaces({id, route, onBrowse, onOpen, workflows}) {
   return space ? <section className="pf-v6-l-stack pf-m-gutter" aria-label={space.label ?? space.id}>
     <div><WorkspaceLink to={browse} onNavigate={onBrowse}>All spaces</WorkspaceLink></div>
     <h2 className="pf-v6-c-title pf-m-xl pf-v6-u-text-break-word">{space.label ?? space.id}</h2>
-    {space.stages.length ? <SpaceStages {...{id, space, onOpen}}/> : <p>No stages configured.</p>}
+    {space.stages.length ? <SpaceStages {...{id, space, onBrowse, onOpen}} selected={route.stage}/> : <p>No stages configured.</p>}
   </section> : <>
     {route.space && <p role="alert">This space is unavailable.</p>}
     {paths.length ? <ul className="pf-v6-c-list">{paths.map(item => <li key={item.id}>
