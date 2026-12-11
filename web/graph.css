@@ -1,0 +1,37 @@
+.node[data-kind="input"] {
+  box-shadow: inset 3px 0 var(--pf-t--global--color--brand--default);
+}
+
+.node[data-kind="input"] .graph-node-role {
+  color: var(--pf-t--global--text--color--brand--default);
+}
+
+.node[data-kind="scope"] .graph-node-role {
+  color: var(--pf-t--global--text--color--subtle);
+}
+
+.node[data-kind="output"] {
+  --pf-v6-c-button--m-control--BorderColor: var(--pf-t--global--text--color--regular);
+  --pf-v6-c-button--m-control--BorderWidth: 2px;
+  --pf-v6-c-button--m-control--hover--BorderWidth: 2px;
+  --pf-v6-c-button--m-control--m-clicked--BorderWidth: 2px;
+}
+
+.node:is([data-kind="input"], [data-kind="output"]) .graph-node-role,
+.node[data-kind="output"] .graph-node-value {
+  font-weight: 600;
+}
+
+.graph-port {
+  fill: var(--pf-t--global--background--color--primary--default);
+  stroke: var(--pf-t--global--text--color--subtle);
+  stroke-width: 1.25px;
+}
+
+.graph-port[data-kind="input"] {
+  stroke: var(--pf-t--global--color--brand--default);
+}
+
+.graph-port[data-kind="output"] {
+  stroke: var(--pf-t--global--text--color--regular);
+}

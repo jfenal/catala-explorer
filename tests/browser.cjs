@@ -90,6 +90,13 @@ async function testWorkspace() {
     const eligibleId = await eligible.getAttribute("data-id");
     assert.equal(await eligible.getAttribute("aria-pressed"), "true");
     const sourceAge = canvas.getByRole("button", {name: "age", exact: true});
+    const outcome = canvas.getByRole("button", {name: "amount_due", exact: true});
+    assert.equal(await sourceAge.getAttribute("aria-description"), "Input");
+    assert.equal(await eligible.getAttribute("aria-description"), "Output");
+    assert.equal(await outcome.getAttribute("aria-description"), "Output");
+    assert.notEqual(await sourceAge.evaluate(node => getComputedStyle(node).boxShadow), "none");
+    assert.equal(await outcome.evaluate(node =>
+      getComputedStyle(node).getPropertyValue("--pf-v6-c-button--m-control--BorderWidth").trim()), "2px");
     await graphPanel.getByRole("button", {name: "Forward →", exact: true}).click();
     assert.ok(await sourceAge.evaluate(node => node.classList.contains("dim")));
     await graphPanel.getByRole("button", {name: "← Backward", exact: true}).click();
@@ -102,12 +109,23 @@ async function testWorkspace() {
     const link = canvas.locator("path.connector").first();
     const sourceId = await link.getAttribute("data-source");
     const sourceNode = canvas.locator(`button[data-id="${sourceId}"]`);
+    const portAt = () => link.evaluate(path => {
+      const svg = path.closest("svg");
+      const distance = (point, circle) => Math.hypot(point.x - circle.cx.baseVal.value, point.y - circle.cy.baseVal.value);
+      const start = path.getPointAtLength(0);
+      const end = path.getPointAtLength(path.getTotalLength());
+      const hasPort = (id, point, gap) => [...svg.querySelectorAll("circle.graph-port")].some(circle =>
+        circle.dataset.node === id && Math.abs(distance(point, circle) - gap) < .1);
+      return hasPort(path.dataset.source, start, 0) && hasPort(path.dataset.target, end, 4);
+    });
     const position = () => sourceNode.evaluate(node => Number(node.parentElement.getAttribute("x")));
     const original = await position();
     const originalPath = await link.getAttribute("d");
+    assert.ok(await portAt(), "Link terminals align with their node ports");
     await sourceNode.press("ArrowRight");
     assert.ok(await position() > original);
     assert.notEqual(await link.getAttribute("d"), originalPath);
+    assert.ok(await portAt(), "Link terminals follow moved node ports");
     await navigation.getByRole("link", {name: "Run", exact: true}).click();
     assert.equal(await arrange.getAttribute("aria-pressed"), "true");
     assert.ok(await position() > original);

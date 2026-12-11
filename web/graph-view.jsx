@@ -2,8 +2,9 @@ import {useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {changed, edgeState, focused} from "./graph.js";
 import {Button, NativeSelect, Traversal} from "./ui.jsx";
 
-const kinds = {input: "Input", scope: "Scope / computation", gate: "Gate", external: "External",
-  output: "Outcome", dependency: "Dependency"};
+const kinds = {input: "Input", scope: "Computation", gate: "Gate", external: "External",
+  output: "Output", dependency: "Dependency"};
+const portKinds = new Set(["input", "scope", "gate", "output"]);
 const colors = {
   regular: "var(--pf-t--global--text--color--subtle)",
   live: "var(--pf-t--global--color--status--success--default)",
@@ -43,7 +44,11 @@ function curvedLink(source, target) {
   const reach = 0.45 * Math.max(12, Math.abs(horizontal ? bx - ax : by - ay));
   const cx = horizontal ? sign * reach : 0;
   const cy = horizontal ? 0 : sign * reach;
-  return `M${ax} ${ay} C${ax + cx} ${ay + cy} ${bx - cx} ${by - cy} ${bx} ${by}`;
+  return {
+    path: `M${ax} ${ay} C${ax + cx} ${ay + cy} ${bx - cx} ${by - cy} ${bx} ${by}`,
+    from: [ax, ay],
+    to: [bx + (horizontal ? sign * 4 : 0), by + (horizontal ? 0 : sign * 4)],
+  };
 }
 
 function withinCanvas(node, x, y, {width, height}) {
@@ -82,30 +87,32 @@ function positionGraph(graph, available, nodeSizes) {
     }];
   }));
   let lane = 0;
-  const paths = graph.edges.map(edge => {
+  const links = graph.edges.map(edge => {
     const source = positions.get(edge.source);
     const target = positions.get(edge.target);
     const ax = source.x + source.width;
     const ay = source.y + source.height / 2;
     const bx = target.x - 4;
     const by = target.y + target.height / 2;
+    const ports = {from: [ax, ay], to: [target.x, by]};
     if (!routed(source, target)) {
       const mid = (ax + bx) / 2;
-      return `M${ax} ${ay} C${mid} ${ay} ${mid} ${by} ${bx} ${by}`;
+      return {...ports, path: `M${ax} ${ay} C${mid} ${ay} ${mid} ${by} ${bx} ${by}`};
     }
     const rail = bottom + 8 + lane++ * 11;
     const departure = source.x + widthLimit + 10;
     const arrival = bx - 10;
     const radius = 8;
-    return [
+    const path = [
       `M${ax} ${ay} H${departure - radius}`,
       `Q${departure} ${ay} ${departure} ${ay + radius} V${rail - radius}`,
       `Q${departure} ${rail} ${departure + radius} ${rail} H${arrival - radius}`,
       `Q${arrival} ${rail} ${arrival} ${rail - radius} V${by + radius}`,
       `Q${arrival} ${by} ${arrival + radius} ${by} H${bx}`,
     ].join(" ");
+    return {...ports, path};
   });
-  return {width, height: bottom + lane * 11 + 23, widthLimit, positions, paths};
+  return {width, height: bottom + lane * 11 + 23, widthLimit, positions, links};
 }
 
 export function Graph({
@@ -208,6 +215,17 @@ export function Graph({
     drag.current = null;
   };
   const visible = selected == null ? null : focused(graph.edges, selected, direction);
+  const nodeKinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
+  const ports = new Map();
+  const links = graph.edges.map((edge, index) => {
+    const link = offsets.has(edge.source) || offsets.has(edge.target)
+      ? curvedLink(positions.get(edge.source), positions.get(edge.target)) : layout.links[index];
+    for (const [id, [x, y]] of [[edge.source, link.from], [edge.target, link.to]]) {
+      const kind = nodeKinds.get(id);
+      if (portKinds.has(kind)) ports.set(JSON.stringify([id, x, y]), {id, x, y, kind});
+    }
+    return link;
+  });
   const autoLimit = roomy ? windowHeight * 2 / 3 : viewportSize.maxHeight;
   const heightLimit = height === "auto" ? autoLimit : height === "fit" ? Infinity : viewportSize.height || Infinity;
   const scale = zoom === "fit" ? Math.min(1, (available || layout.width) / layout.width, heightLimit / layout.height) : zoom / 100;
@@ -274,9 +292,7 @@ export function Graph({
           const delta = baseline && current && mode !== edgeState(edge, baseline);
           const color = mode === "flow" ? "regular" : mode === "active" ? delta ? "changed" : "live"
             : mode === "inactive" && delta ? "stopped" : "muted";
-          const path = offsets.has(edge.source) || offsets.has(edge.target)
-            ? curvedLink(positions.get(edge.source), positions.get(edge.target)) : layout.paths[index];
-          return <path className="connector" key={index} d={path} fill="none" strokeLinejoin="round"
+          return <path className="connector" key={index} d={links[index].path} fill="none" strokeLinejoin="round"
             stroke={colors[color]} markerEnd={`url(#${marker}-${color})`} strokeWidth={delta ? 2.6 : 1.5}
             opacity={visible && !visible.links.has(edge) ? .37 : 1}
             strokeDasharray={mode === "inactive" ? "5 5" : mode === "unknown" ? "2 4" : undefined}
@@ -294,7 +310,8 @@ export function Graph({
             <button type="button" className={`node pf-v6-c-button pf-m-control pf-m-small${node.id === selected ? " pf-m-clicked" : ""}
               pf-v6-u-p-xs pf-v6-u-font-size-sm pf-v6-u-text-wrap pf-v6-u-text-break-word pf-v6-u-text-align-start${dim ? " dim" : ""}${diff ? " changed" : ""}`}
               title={node.title} data-id={node.id} data-kind={node.kind} data-status={status ?? "pending"}
-              aria-pressed={node.id === selected} aria-label={[node.title, description, diff ? "Changed from baseline" : ""].filter(Boolean).join(". ")}
+              aria-description={kinds[node.kind]} aria-pressed={node.id === selected}
+              aria-label={[node.title, description, diff ? "Changed from baseline" : ""].filter(Boolean).join(". ")}
               style={arranging ? {cursor: "grab", touchAction: "none", userSelect: "none"} : undefined}
               onPointerDown={event => startDrag(event, node.id)} onPointerMove={moveDrag}
               onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}
@@ -309,14 +326,19 @@ export function Graph({
                 ignoreClick.current = false;
               }}>
               <span className="pf-v6-l-stack pf-v6-u-min-width">
-                <small>{kinds[node.kind]}</small><strong>{node.title}</strong>
+                <small className="graph-node-role">{kinds[node.kind]}</small><strong>{node.title}</strong>
                 {description && <span className={`pf-v6-c-label pf-m-${color} pf-m-compact pf-v6-u-text-wrap`}>
-                  <span className="pf-v6-c-label__content">{diff && <span aria-hidden="true">◆ </span>}<span>{description}</span></span>
+                  <span className="pf-v6-c-label__content">{diff && <span aria-hidden="true">◆ </span>}
+                    <span className="graph-node-value">{description}</span>
+                  </span>
                 </span>}
               </span>
             </button>
           </foreignObject>;
         })}
+        <g aria-hidden="true" pointerEvents="none">{[...ports].map(([key, {id, x, y, kind}]) =>
+          <circle key={key} className="graph-port" data-node={id} data-kind={kind} cx={x} cy={y} r={2.5}
+            opacity={visible && !visible.nodes.has(id) ? .53 : 1}/>)}</g>
       </svg>
     </div>
   </div>;

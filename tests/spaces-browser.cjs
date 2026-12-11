@@ -56,6 +56,12 @@ module.exports = async function verifySpaces(browser, url) {
     await page.getByRole("combobox", {name: "Corpus", exact: true}).selectOption("local-1");
     await browse.getByRole("heading", {name: "Browse Permit example", exact: true}).waitFor();
     assert.equal(await spaces.count(), 0);
+
+    await page.goto(url + "/?corpus=permit&file=rules.catala_en&scope=PermitPipeline&tab=structure");
+    const graph = page.getByRole("region", {name: "Scope graph", exact: true});
+    const computation = graph.locator('button[data-kind="scope"]').first();
+    assert.equal(await computation.getAttribute("aria-description"), "Computation");
+    assert.equal(await computation.locator(".graph-node-role").textContent(), "Computation");
     assert.deepEqual(errors, []);
   } finally {
     await page.close();
