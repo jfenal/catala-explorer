@@ -26,6 +26,35 @@ function routed(a, b) {
   return b.column - a.column > 2 || b.column - a.column === 2 && b.row === a.row;
 }
 
+function curvedLink(source, target) {
+  const sx = source.x + source.width / 2;
+  const sy = source.y + source.height / 2;
+  const tx = target.x + target.width / 2;
+  const ty = target.y + target.height / 2;
+  const dx = tx - sx;
+  const dy = ty - sy;
+  const horizontal = Math.abs(dx) * (source.height + target.height)
+    >= Math.abs(dy) * (source.width + target.width);
+  const sign = (horizontal ? dx : dy) >= 0 ? 1 : -1;
+  const ax = horizontal ? sx + sign * source.width / 2 : sx;
+  const ay = horizontal ? sy : sy + sign * source.height / 2;
+  const bx = horizontal ? tx - sign * (target.width / 2 + 4) : tx;
+  const by = horizontal ? ty : ty - sign * (target.height / 2 + 4);
+  const reach = 0.45 * Math.max(12, Math.abs(horizontal ? bx - ax : by - ay));
+  const cx = horizontal ? sign * reach : 0;
+  const cy = horizontal ? 0 : sign * reach;
+  return `M${ax} ${ay} C${ax + cx} ${ay + cy} ${bx - cx} ${by - cy} ${bx} ${by}`;
+}
+
+function withinCanvas(node, x, y, {width, height}) {
+  return {
+    x: Math.max(4, Math.min(x, width - node.width - 4)),
+    y: Math.max(4, Math.min(y, height - node.height - 4)),
+  };
+}
+
+const arrowMoves = {ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12]};
+
 function positionGraph(graph, available, nodeSizes) {
   const columns = Math.max(0, ...graph.nodes.map(node => node.column)) + 1;
   const rows = Math.max(0, ...graph.nodes.map(node => node.row)) + 1;
@@ -80,11 +109,18 @@ function positionGraph(graph, available, nodeSizes) {
 }
 
 export function Graph({
-  graph, label, viewportId, canvasId, selected, direction, current, baseline, summary, onSelect, onDirectionChange, roomy = false,
+  graph, label, viewportId, canvasId, selected, direction, current, baseline, summary, onSelect, onDirectionChange,
+  layoutKey, roomy = false,
 }) {
   const marker = useId();
   const regionId = viewportId ?? `${marker}-viewport`;
+  const instructionsId = `${marker}-arrange-instructions`;
   const viewport = useRef(null);
+  const canvas = useRef(null);
+  const drag = useRef(null);
+  const ignoreClick = useRef(false);
+  const [arranging, setArranging] = useState(false);
+  const [offsets, setOffsets] = useState(() => new Map());
   const [height, setHeight] = useState("auto");
   const [zoom, setZoom] = useState(100);
   const [viewportSize, setViewportSize] = useState({width: 0, height: 0, maxHeight: Infinity});
@@ -125,6 +161,52 @@ export function Graph({
   }, [graph.nodes]);
   const available = viewportSize.width;
   const layout = useMemo(() => positionGraph(graph, available, nodeSizes), [graph, available, nodeSizes]);
+  const graphKey = useMemo(() => layoutKey ?? JSON.stringify([
+    label, graph.nodes.map(({id, title}) => [id, title]),
+    graph.edges.map(({source, target}) => [source, target]),
+  ]), [layoutKey, label, graph.nodes, graph.edges]);
+  useLayoutEffect(() => {
+    drag.current = null;
+    ignoreClick.current = false;
+    setOffsets(previous => previous.size ? new Map() : previous);
+  }, [graphKey]);
+  const positions = new Map(layout.positions);
+  for (const [id, offset] of offsets) {
+    const node = layout.positions.get(id);
+    if (node) positions.set(id, {...node, ...withinCanvas(node, node.x + offset.x, node.y + offset.y, layout)});
+  }
+  const move = (id, x, y) => {
+    const node = layout.positions.get(id);
+    const next = withinCanvas(node, x, y, layout);
+    setOffsets(previous => {
+      const positions = new Map(previous);
+      if (next.x === node.x && next.y === node.y) positions.delete(id);
+      else positions.set(id, {x: next.x - node.x, y: next.y - node.y});
+      return positions;
+    });
+  };
+  const point = event => new DOMPoint(event.clientX, event.clientY).matrixTransform(canvas.current.getScreenCTM().inverse());
+  const startDrag = (event, id) => {
+    if (!arranging || event.button !== 0 || !event.isPrimary) return;
+    ignoreClick.current = false;
+    drag.current = {id, pointerId: event.pointerId, start: point(event), origin: positions.get(id), moved: false};
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const moveDrag = event => {
+    const gesture = drag.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const cursor = point(event);
+    const dx = cursor.x - gesture.start.x;
+    const dy = cursor.y - gesture.start.y;
+    if (!gesture.moved && Math.hypot(dx, dy) < 3) return;
+    gesture.moved = true;
+    move(gesture.id, gesture.origin.x + dx, gesture.origin.y + dy);
+  };
+  const finishDrag = event => {
+    if (drag.current?.pointerId !== event.pointerId) return;
+    ignoreClick.current = event.type === "pointerup" && drag.current.moved;
+    drag.current = null;
+  };
   const visible = selected == null ? null : focused(graph.edges, selected, direction);
   const autoLimit = roomy ? windowHeight * 2 / 3 : viewportSize.maxHeight;
   const heightLimit = height === "auto" ? autoLimit : height === "fit" ? Infinity : viewportSize.height || Infinity;
@@ -162,6 +244,14 @@ export function Graph({
           disabled={percentage >= maximumZoom} onClick={() => changeZoom(zoomStep)}>+</Button>
         <Button className={zoomButtonClass} aria-controls={regionId} aria-pressed={zoom === "fit"} onClick={() => setZoom("fit")}>Fit</Button>
       </div>
+      <Button className={zoomButtonClass} aria-controls={regionId} aria-pressed={arranging}
+        aria-describedby={arranging ? instructionsId : undefined}
+        onClick={() => setArranging(value => !value)}>Arrange</Button>
+      {arranging && <>
+        <span id={instructionsId} className="pf-v6-u-screen-reader">Drag nodes or move a focused node with the arrow keys.</span>
+        <Button className={zoomButtonClass} aria-controls={regionId} disabled={!offsets.size}
+          onClick={() => setOffsets(new Map())}>Reset layout</Button>
+      </>}
     </div>
     {onDirectionChange && <div className="pf-v6-c-panel__header pf-v6-u-p-xs pf-v6-l-flex pf-m-align-items-center pf-m-gap-xs">
       <NativeSelect compact aria-label="Focus node" aria-controls={regionId} value={selected ?? ""}
@@ -173,7 +263,7 @@ export function Graph({
     </div>}
     <div ref={viewport} id={regionId} className={`${scrollClass}${fixedHeight ? ` pf-v6-u-h-${fixedHeight}` : ""}`}
       role="region" aria-label={label} tabIndex={0}>
-      <svg className="pf-v6-u-display-block pf-v6-u-mx-auto" id={canvasId} width={scaledWidth} height={scaledHeight}
+      <svg ref={canvas} className="pf-v6-u-display-block pf-v6-u-mx-auto" id={canvasId} width={scaledWidth} height={scaledHeight}
         viewBox={`0 0 ${layout.width} ${layout.height}`}>
         <defs>{Object.entries(colors).map(([key, color]) => <marker key={key}
           id={`${marker}-${key}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
@@ -184,14 +274,16 @@ export function Graph({
           const delta = baseline && current && mode !== edgeState(edge, baseline);
           const color = mode === "flow" ? "regular" : mode === "active" ? delta ? "changed" : "live"
             : mode === "inactive" && delta ? "stopped" : "muted";
-          return <path className="connector" key={index} d={layout.paths[index]} fill="none" strokeLinejoin="round"
+          const path = offsets.has(edge.source) || offsets.has(edge.target)
+            ? curvedLink(positions.get(edge.source), positions.get(edge.target)) : layout.paths[index];
+          return <path className="connector" key={index} d={path} fill="none" strokeLinejoin="round"
             stroke={colors[color]} markerEnd={`url(#${marker}-${color})`} strokeWidth={delta ? 2.6 : 1.5}
             opacity={visible && !visible.links.has(edge) ? .37 : 1}
             strokeDasharray={mode === "inactive" ? "5 5" : mode === "unknown" ? "2 4" : undefined}
             data-source={edge.source} data-target={edge.target} data-state={mode}><title>{edge.label}</title></path>;
         })}</g>
         {graph.nodes.map(node => {
-          const {x, y, height} = layout.positions.get(node.id);
+          const {x, y, height} = positions.get(node.id);
           const item = current?.nodes[node.id];
           const diff = changed(baseline?.nodes[node.id], item);
           const dim = visible && !visible.nodes.has(node.id);
@@ -203,7 +295,19 @@ export function Graph({
               pf-v6-u-p-xs pf-v6-u-font-size-sm pf-v6-u-text-wrap pf-v6-u-text-break-word pf-v6-u-text-align-start${dim ? " dim" : ""}${diff ? " changed" : ""}`}
               title={node.title} data-id={node.id} data-kind={node.kind} data-status={status ?? "pending"}
               aria-pressed={node.id === selected} aria-label={[node.title, description, diff ? "Changed from baseline" : ""].filter(Boolean).join(". ")}
-              onClick={() => onSelect(node.id)}>
+              style={arranging ? {cursor: "grab", touchAction: "none", userSelect: "none"} : undefined}
+              onPointerDown={event => startDrag(event, node.id)} onPointerMove={moveDrag}
+              onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}
+              onKeyDown={event => {
+                const delta = arranging && arrowMoves[event.key];
+                if (!delta) return;
+                event.preventDefault();
+                move(node.id, x + delta[0], y + delta[1]);
+              }}
+              onClick={event => {
+                if (!ignoreClick.current || event.detail === 0) onSelect(node.id);
+                ignoreClick.current = false;
+              }}>
               <span className="pf-v6-l-stack pf-v6-u-min-width">
                 <small>{kinds[node.kind]}</small><strong>{node.title}</strong>
                 {description && <span className={`pf-v6-c-label pf-m-${color} pf-m-compact pf-v6-u-text-wrap`}>
