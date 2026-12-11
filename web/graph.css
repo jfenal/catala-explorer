@@ -35,3 +35,23 @@
 .graph-port[data-kind="output"] {
   stroke: var(--pf-t--global--text--color--regular);
 }
+
+.graph-tooltip {
+  position: fixed;
+  z-index: 500;
+  max-inline-size: min(32rem, calc(100vw - 16px));
+  max-block-size: calc(100dvh - 16px);
+  padding: .5rem .75rem;
+  color: var(--pf-t--global--text--color--regular);
+  background: var(--pf-t--global--background--color--primary--default);
+  border: 1px solid var(--pf-t--global--border--color--control--default);
+  border-radius: var(--pf-t--global--border--radius--small);
+  box-shadow: var(--pf-t--global--box-shadow--md);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.graph-tooltip pre {
+  margin: 0;
+  white-space: pre-wrap;
+}

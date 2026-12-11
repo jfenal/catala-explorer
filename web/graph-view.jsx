@@ -1,5 +1,6 @@
-import {useId, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {changed, edgeState, focused} from "./graph.js";
+import {ComputationTooltip} from "./graph-tooltip.jsx";
 import {Button, NativeSelect, Traversal} from "./ui.jsx";
 
 const kinds = {input: "Input", scope: "Computation", gate: "Gate", external: "External",
@@ -117,15 +118,37 @@ function positionGraph(graph, available, nodeSizes) {
 
 export function Graph({
   graph, label, viewportId, canvasId, selected, direction, current, baseline, summary, onSelect, onDirectionChange,
-  layoutKey, roomy = false,
+  layoutKey, computationSource, roomy = false,
 }) {
   const marker = useId();
   const regionId = viewportId ?? `${marker}-viewport`;
   const instructionsId = `${marker}-arrange-instructions`;
+  const tooltipId = `${marker}-computation`;
   const viewport = useRef(null);
   const canvas = useRef(null);
   const drag = useRef(null);
   const ignoreClick = useRef(false);
+  const hideTimer = useRef(null);
+  const [hovered, setHovered] = useState(null);
+  const [keyboardFocus, setKeyboardFocus] = useState(null);
+  const tooltip = hovered ?? keyboardFocus;
+  const tooltipNode = tooltip && graph.nodes.find(node => node.id === tooltip.id);
+  const closeHover = () => {
+    clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setHovered(null), 150);
+  };
+  useEffect(() => () => clearTimeout(hideTimer.current), []);
+  useEffect(() => {
+    if (!tooltipNode) return;
+    const escape = event => {
+      if (event.key === "Escape") {
+        setHovered(null);
+        setKeyboardFocus(null);
+      }
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [tooltipNode]);
   const [arranging, setArranging] = useState(false);
   const [offsets, setOffsets] = useState(() => new Map());
   const [height, setHeight] = useState("auto");
@@ -195,6 +218,8 @@ export function Graph({
   const point = event => new DOMPoint(event.clientX, event.clientY).matrixTransform(canvas.current.getScreenCTM().inverse());
   const startDrag = (event, id) => {
     if (!arranging || event.button !== 0 || !event.isPrimary) return;
+    setHovered(null);
+    setKeyboardFocus(null);
     ignoreClick.current = false;
     drag.current = {id, pointerId: event.pointerId, start: point(event), origin: positions.get(id), moved: false};
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -306,13 +331,28 @@ export function Graph({
           const description = item ? summary(node, item) : graph.static ? "" : "Awaiting run";
           const status = item?.status;
           const color = status === "open" ? "green" : status === "closed" ? "orange" : "grey";
+          const canExplain = computationSource && (node.kind === "scope" || node.kind === "gate");
           return <foreignObject key={node.id} x={x} y={y} width={layout.widthLimit} height={height} opacity={dim ? .53 : 1}>
             <button type="button" className={`node pf-v6-c-button pf-m-control pf-m-small${node.id === selected ? " pf-m-clicked" : ""}
               pf-v6-u-p-xs pf-v6-u-font-size-sm pf-v6-u-text-wrap pf-v6-u-text-break-word pf-v6-u-text-align-start${dim ? " dim" : ""}${diff ? " changed" : ""}`}
-              title={node.title} data-id={node.id} data-kind={node.kind} data-status={status ?? "pending"}
+              title={canExplain ? undefined : node.title} data-id={node.id} data-kind={node.kind} data-status={status ?? "pending"}
               aria-description={kinds[node.kind]} aria-pressed={node.id === selected}
+              aria-describedby={canExplain && tooltipNode?.id === node.id ? tooltipId : undefined}
               aria-label={[node.title, description, diff ? "Changed from baseline" : ""].filter(Boolean).join(". ")}
               style={arranging ? {cursor: "grab", touchAction: "none", userSelect: "none"} : undefined}
+              onPointerEnter={canExplain ? event => {
+                if (event.pointerType === "touch" || drag.current) return;
+                clearTimeout(hideTimer.current);
+                setHovered({id: node.id, element: event.currentTarget});
+              } : undefined}
+              onPointerLeave={canExplain ? closeHover : undefined}
+              onFocus={canExplain ? event => {
+                if (!event.currentTarget.matches(":focus-visible")) return;
+                clearTimeout(hideTimer.current);
+                setHovered(null);
+                setKeyboardFocus({id: node.id, element: event.currentTarget});
+              } : undefined}
+              onBlur={canExplain ? () => setKeyboardFocus(null) : undefined}
               onPointerDown={event => startDrag(event, node.id)} onPointerMove={moveDrag}
               onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}
               onKeyDown={event => {
@@ -341,5 +381,8 @@ export function Graph({
             opacity={visible && !visible.nodes.has(id) ? .53 : 1}/>)}</g>
       </svg>
     </div>
+    {tooltipNode && <ComputationTooltip key={tooltipNode.id} id={tooltipId} node={tooltipNode} anchor={tooltip.element}
+      {...computationSource} observed={current?.nodes[tooltipNode.id]?.source}
+      onEnter={() => clearTimeout(hideTimer.current)} onLeave={closeHover}/>}
   </div>;
 }

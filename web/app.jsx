@@ -307,6 +307,7 @@ function Workspace({id, route, data, navigate, onOpen, results, workflows, space
       </div>}
       <Graph graph={structure ? {...visibleGraph, static: true} : visibleGraph}
         label="Scope graph" layoutKey={JSON.stringify([route.corpus, route.file, route.scope])}
+        computationSource={{corpus: id, file: active.auto?.file, scope: active.auto?.discovery.scope}}
         selected={active.selected} direction={active.direction} current={structure ? null : inspection.current}
         baseline={structure ? null : inspection.baseline} {...{summary}}
         onSelect={select} onDirectionChange={direction => update(previous => ({...previous, direction}))} roomy/>

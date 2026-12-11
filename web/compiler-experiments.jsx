@@ -1,5 +1,5 @@
 import {useEffect, useId, useMemo, useState} from "react";
-import {api, scopeRoute} from "./api.js";
+import {api, exceptionsRoute, scopeRoute} from "./api.js";
 import {scopeFlow, walk} from "./graph.js";
 import {Graph} from "./graph-view.jsx";
 import {Button, Code, Disclosure, Select} from "./ui.jsx";
@@ -61,7 +61,7 @@ function RuleBranches({trees, observedSource}) {
 export function StaticExceptions({id, file, scope, variable, observedSource}) {
   const [open, setOpen] = useState(false);
   const url = id && file && scope && variable && !scope.startsWith("@")
-    ? route("exceptions", id, {file, scope, variable}) : null;
+    ? exceptionsRoute(id, file, scope, variable) : null;
   const {data, error} = useData(open ? url : null);
   if (!url) return null;
   return <Disclosure title="Rule exceptions" onToggle={event => setOpen(event.currentTarget.open)}>

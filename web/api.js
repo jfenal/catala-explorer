@@ -38,6 +38,10 @@ export function scopeRoute(id, file, scope) {
   return `/api/scope/${id}?${new URLSearchParams({file, scope})}`;
 }
 
+export function exceptionsRoute(id, file, scope, variable) {
+  return `/api/exceptions/${id}?${new URLSearchParams({file, scope, variable})}`;
+}
+
 export async function prepareReplay(id, file, scope) {
   const route = scopeRoute(id, file, scope);
   const discovery = await api(route);

@@ -154,6 +154,22 @@ async function testWorkspace() {
     await graph.locator("..").getByRole("button", {name: "Zoom in", exact: true}).click();
     assert.ok((await node.boundingBox()).height > before * 1.2);
 
+    const computationName = "calcul_déduction_rente_viagères_titre_onéreux";
+    const computation = graph.getByRole("button", {name: computationName, exact: true});
+    const tooltip = page.getByRole("tooltip");
+    const computationText = tooltip.locator("pre");
+    await computation.hover();
+    assert.ok((await computationText.textContent()).includes(computationName));
+    assert.equal(await computation.getAttribute("aria-describedby"), await tooltip.getAttribute("id"));
+    await tooltip.hover();
+    await tooltip.waitFor();
+    await page.keyboard.press("Escape");
+    await tooltip.waitFor({state: "hidden"});
+    await computation.focus();
+    await computationText.waitFor();
+    await page.keyboard.press("Escape");
+    await tooltip.waitFor({state: "hidden"});
+
     await page.getByLabel("Corpus", {exact: true}).selectOption("permit");
     const prepared = page.getByRole("region", {name: "Answered examples", exact: true});
     const run = page.waitForResponse(response => response.url().includes("/api/scope/permit")
