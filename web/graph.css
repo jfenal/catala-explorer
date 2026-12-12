@@ -1,3 +1,16 @@
+.graph-canvas .node {
+  cursor: grab;
+  user-select: none;
+}
+
+.graph-canvas .node:active {
+  cursor: grabbing;
+}
+
+.graph-canvas[data-arranging] .node {
+  touch-action: none;
+}
+
 .node[data-kind="input"] {
   box-shadow: inset 3px 0 var(--pf-t--global--color--brand--default);
 }

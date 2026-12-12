@@ -105,7 +105,7 @@ async function testWorkspace() {
     await graphPanel.getByRole("button", {name: "Fit", exact: true}).waitFor();
 
     const arrange = graphPanel.getByRole("button", {name: "Arrange", exact: true});
-    await arrange.click();
+    assert.equal(await arrange.getAttribute("aria-pressed"), "false");
     const link = canvas.locator("path.connector").first();
     const sourceId = await link.getAttribute("data-source");
     const sourceNode = canvas.locator(`button[data-id="${sourceId}"]`);
@@ -122,6 +122,20 @@ async function testWorkspace() {
     const original = await position();
     const originalPath = await link.getAttribute("d");
     assert.ok(await portAt(), "Link terminals align with their node ports");
+    await sourceNode.scrollIntoViewIfNeeded();
+    const box = await sourceNode.boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 28, y, {steps: 4});
+    await page.mouse.up();
+    assert.ok(await position() > original, "Mouse dragging works with Arrange off");
+    assert.equal(await eligible.getAttribute("aria-pressed"), "true");
+    assert.ok(await portAt(), "Link terminals follow pointer movement");
+    await graphPanel.getByRole("button", {name: "Reset layout", exact: true}).click();
+    assert.equal(await position(), original);
+    await arrange.click();
     await sourceNode.press("ArrowRight");
     assert.ok(await position() > original);
     assert.notEqual(await link.getAttribute("d"), originalPath);

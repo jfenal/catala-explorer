@@ -217,22 +217,23 @@ export function Graph({
   };
   const point = event => new DOMPoint(event.clientX, event.clientY).matrixTransform(canvas.current.getScreenCTM().inverse());
   const startDrag = (event, id) => {
-    if (!arranging || event.button !== 0 || !event.isPrimary) return;
-    setHovered(null);
-    setKeyboardFocus(null);
+    if (event.button !== 0 || !event.isPrimary || (!arranging && event.pointerType !== "mouse")) return;
     ignoreClick.current = false;
-    drag.current = {id, pointerId: event.pointerId, start: point(event), origin: positions.get(id), moved: false};
+    drag.current = {id, pointerId: event.pointerId, start: point(event), origin: positions.get(id),
+      clientX: event.clientX, clientY: event.clientY, moved: false};
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const moveDrag = event => {
     const gesture = drag.current;
     if (!gesture || gesture.pointerId !== event.pointerId) return;
+    if (!gesture.moved) {
+      if (Math.hypot(event.clientX - gesture.clientX, event.clientY - gesture.clientY) < 4) return;
+      gesture.moved = true;
+      setHovered(null);
+      setKeyboardFocus(null);
+    }
     const cursor = point(event);
-    const dx = cursor.x - gesture.start.x;
-    const dy = cursor.y - gesture.start.y;
-    if (!gesture.moved && Math.hypot(dx, dy) < 3) return;
-    gesture.moved = true;
-    move(gesture.id, gesture.origin.x + dx, gesture.origin.y + dy);
+    move(gesture.id, gesture.origin.x + cursor.x - gesture.start.x, gesture.origin.y + cursor.y - gesture.start.y);
   };
   const finishDrag = event => {
     if (drag.current?.pointerId !== event.pointerId) return;
@@ -289,12 +290,13 @@ export function Graph({
       </div>
       <Button className={zoomButtonClass} aria-controls={regionId} aria-pressed={arranging}
         aria-describedby={arranging ? instructionsId : undefined}
+        title="Enable touch and arrow-key arrangement"
         onClick={() => setArranging(value => !value)}>Arrange</Button>
-      {arranging && <>
-        <span id={instructionsId} className="pf-v6-u-screen-reader">Drag nodes or move a focused node with the arrow keys.</span>
+      {arranging &&
+        <span id={instructionsId} className="pf-v6-u-screen-reader">Drag with touch or move a focused node with the arrow keys.</span>}
+      {(arranging || offsets.size > 0) &&
         <Button className={zoomButtonClass} aria-controls={regionId} disabled={!offsets.size}
-          onClick={() => setOffsets(new Map())}>Reset layout</Button>
-      </>}
+          onClick={() => setOffsets(new Map())}>Reset layout</Button>}
     </div>
     {onDirectionChange && <div className="pf-v6-c-panel__header pf-v6-u-p-xs pf-v6-l-flex pf-m-align-items-center pf-m-gap-xs">
       <NativeSelect compact aria-label="Focus node" aria-controls={regionId} value={selected ?? ""}
@@ -306,7 +308,8 @@ export function Graph({
     </div>}
     <div ref={viewport} id={regionId} className={`${scrollClass}${fixedHeight ? ` pf-v6-u-h-${fixedHeight}` : ""}`}
       role="region" aria-label={label} tabIndex={0}>
-      <svg ref={canvas} className="pf-v6-u-display-block pf-v6-u-mx-auto" id={canvasId} width={scaledWidth} height={scaledHeight}
+      <svg ref={canvas} className="graph-canvas pf-v6-u-display-block pf-v6-u-mx-auto" data-arranging={arranging || undefined}
+        id={canvasId} width={scaledWidth} height={scaledHeight}
         viewBox={`0 0 ${layout.width} ${layout.height}`}>
         <defs>{Object.entries(colors).map(([key, color]) => <marker key={key}
           id={`${marker}-${key}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
@@ -339,7 +342,6 @@ export function Graph({
               aria-description={kinds[node.kind]} aria-pressed={node.id === selected}
               aria-describedby={canExplain && tooltipNode?.id === node.id ? tooltipId : undefined}
               aria-label={[node.title, description, diff ? "Changed from baseline" : ""].filter(Boolean).join(". ")}
-              style={arranging ? {cursor: "grab", touchAction: "none", userSelect: "none"} : undefined}
               onPointerEnter={canExplain ? event => {
                 if (event.pointerType === "touch" || drag.current) return;
                 clearTimeout(hideTimer.current);
