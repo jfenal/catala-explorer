@@ -184,6 +184,33 @@ async function testWorkspace() {
     await page.keyboard.press("Escape");
     await tooltip.waitFor({state: "hidden"});
 
+    await navigation.getByRole("link", {name: "Run", exact: true}).click();
+    const recordNode = graph.getByRole("button", {name: /^déclarant1(?:\.|$)/});
+    assert.match(await recordNode.getAttribute("aria-description"), /Record · 26 fields/);
+    const recordInput = page.locator('details[data-input-path="déclarant1"]');
+    assert.equal(await recordInput.evaluate(details => details.open), false);
+    await recordNode.click();
+    const fieldFilter = recordInput.getByRole("searchbox", {name: "Find fields in déclarant1"});
+    await fieldFilter.fill("frais");
+    const outline = recordInput.getByRole("region", {name: "déclarant1 field structure"});
+    await outline.getByRole("button", {name: "déclarant1.frais_réels", exact: true}).click();
+    const field = recordInput.getByRole("combobox", {name: "déclarant1.frais_réels", exact: true});
+    assert.ok(await field.evaluate(select => document.activeElement === select));
+
+    const optionalNode = graph.getByRole("button", {name: /^déclarant2(?:\.|$)/});
+    assert.match(await optionalNode.getAttribute("aria-description"), /Optional record · 26 fields/);
+    await optionalNode.click();
+    const optionalRecord = page.locator('details[data-input-path="déclarant2"]');
+    await optionalRecord.getByRole("searchbox", {name: "Find fields in déclarant2"}).fill("declarant2.frais_reels");
+    const optionalMatch = optionalRecord.getByRole("button", {name: "déclarant2.frais_réels", exact: true});
+    await optionalMatch.click();
+    const variant = optionalRecord.getByRole("combobox", {name: "déclarant2", exact: true});
+    assert.ok(await variant.evaluate(select => document.activeElement === select));
+    await variant.selectOption("Déclaration");
+    await optionalMatch.click();
+    const payloadField = optionalRecord.getByRole("combobox", {name: "déclarant2.Déclaration.frais_réels", exact: true});
+    assert.ok(await payloadField.evaluate(select => document.activeElement === select));
+
     await page.getByLabel("Corpus", {exact: true}).selectOption("permit");
     const prepared = page.getByRole("region", {name: "Answered examples", exact: true});
     const run = page.waitForResponse(response => response.url().includes("/api/scope/permit")

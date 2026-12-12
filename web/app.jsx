@@ -9,6 +9,7 @@ import {CorpusIndex} from "./corpus-index.jsx";
 import {scopeFlow} from "./graph.js";
 import {summarize} from "./evidence.js";
 import {Graph} from "./graph-view.jsx";
+import {inputProperties, recordSummary} from "./input-editor.jsx";
 import {CaseComparison} from "./case-comparison.jsx";
 import {ReplayComparison} from "./replay-comparison.jsx";
 import {ReplayExperiments} from "./replay-experiments.jsx";
@@ -296,6 +297,8 @@ function Workspace({id, route, data, navigate, onOpen, results, workflows, space
   const inspection = trial ? {...active, ...trial} : active;
   const visibleGraph = !structure && tool === "path" && diffOutput
     ? changedPath(active.demo, inspection.baseline, inspection.current, diffOutput).graph : active.demo;
+  const inputRecords = new Map(active.demo.native ? Object.entries(inputProperties(active.demo.input_schema))
+    .map(([field, schema]) => [field, recordSummary(active.demo.input_schema, schema)]) : []);
   const editor = only ? {...active, layout: "hierarchy"} : active;
   const inputEditor = !structure && <Disclosure key="inputs" title="Input editor" open={inputsOpen}
     onToggle={event => setInputsOpen(event.currentTarget.open)}>
@@ -308,6 +311,9 @@ function Workspace({id, route, data, navigate, onOpen, results, workflows, space
       <Graph graph={structure ? {...visibleGraph, static: true} : visibleGraph}
         label="Scope graph" layoutKey={JSON.stringify([route.corpus, route.file, route.scope])}
         computationSource={{corpus: id, file: active.auto?.file, scope: active.auto?.discovery.scope}}
+        inputRecords={inputRecords} onNodeActivate={node => {
+          if (!structure && inputRecords.get(node.field)) focusInput(node.field);
+        }}
         selected={active.selected} direction={active.direction} current={structure ? null : inspection.current}
         baseline={structure ? null : inspection.baseline} {...{summary}}
         onSelect={select} onDirectionChange={direction => update(previous => ({...previous, direction}))} roomy/>

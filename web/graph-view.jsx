@@ -118,7 +118,7 @@ function positionGraph(graph, available, nodeSizes) {
 
 export function Graph({
   graph, label, viewportId, canvasId, selected, direction, current, baseline, summary, onSelect, onDirectionChange,
-  layoutKey, computationSource, roomy = false,
+  layoutKey, computationSource, inputRecords, onNodeActivate, roomy = false,
 }) {
   const marker = useId();
   const regionId = viewportId ?? `${marker}-viewport`;
@@ -335,11 +335,13 @@ export function Graph({
           const status = item?.status;
           const color = status === "open" ? "green" : status === "closed" ? "orange" : "grey";
           const canExplain = computationSource && (node.kind === "scope" || node.kind === "gate");
+          const record = inputRecords?.get(node.field);
+          const recordLabel = record && `${record.payloadTag ? "Optional record" : "Record"} · ${record.fields} ${record.fields === 1 ? "field" : "fields"}`;
           return <foreignObject key={node.id} x={x} y={y} width={layout.widthLimit} height={height} opacity={dim ? .53 : 1}>
             <button type="button" className={`node pf-v6-c-button pf-m-control pf-m-small${node.id === selected ? " pf-m-clicked" : ""}
               pf-v6-u-p-xs pf-v6-u-font-size-sm pf-v6-u-text-wrap pf-v6-u-text-break-word pf-v6-u-text-align-start${dim ? " dim" : ""}${diff ? " changed" : ""}`}
               title={canExplain ? undefined : node.title} data-id={node.id} data-kind={node.kind} data-status={status ?? "pending"}
-              aria-description={kinds[node.kind]} aria-pressed={node.id === selected}
+              aria-description={[kinds[node.kind], recordLabel].filter(Boolean).join(". ")} aria-pressed={node.id === selected}
               aria-describedby={canExplain && tooltipNode?.id === node.id ? tooltipId : undefined}
               aria-label={[node.title, description, diff ? "Changed from baseline" : ""].filter(Boolean).join(". ")}
               onPointerEnter={canExplain ? event => {
@@ -364,11 +366,15 @@ export function Graph({
                 move(node.id, x + delta[0], y + delta[1]);
               }}
               onClick={event => {
-                if (!ignoreClick.current || event.detail === 0) onSelect(node.id);
+                if (!ignoreClick.current || event.detail === 0) {
+                  onSelect(node.id);
+                  onNodeActivate?.(node);
+                }
                 ignoreClick.current = false;
               }}>
               <span className="pf-v6-l-stack pf-v6-u-min-width">
                 <small className="graph-node-role">{kinds[node.kind]}</small><strong>{node.title}</strong>
+                {recordLabel && <small>{recordLabel}</small>}
                 {description && <span className={`pf-v6-c-label pf-m-${color} pf-m-compact pf-v6-u-text-wrap`}>
                   <span className="pf-v6-c-label__content">{diff && <span aria-hidden="true">◆ </span>}
                     <span className="graph-node-value">{description}</span>

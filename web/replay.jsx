@@ -255,7 +255,7 @@ export function Facts({active, control, update, focus, onInput, corpus, configur
         <InputEditor schema={demo.input_schema} layout={layout} upstream={new Set(demo.nodes
           .filter(node => node.field && upstream.has(node.id)).map(node => node.field))}
           read={read} write={(name, value) => write(name, value === undefined ? "" : JSON.stringify(value))}
-          focus={focus} revision={editorRevision} replay={current} only={only}/>
+          {...{focus, onInput}} revision={editorRevision} replay={current} only={only}/>
       </>}
       {(!demo.native || layout === "json") && <form ref={form} id="facts" className={inputGrid} onSubmit={event => event.preventDefault()}>
         {demo.fields.filter(field => !only || only.has(field.id)).map(field => <RawField key={field.id} field={field} disabled={control.pending && !baseline}
