@@ -184,6 +184,19 @@ async function testWorkspace() {
     await page.keyboard.press("Escape");
     await tooltip.waitFor({state: "hidden"});
 
+    await navigation.getByRole("link", {name: "Run", exact: true}).click();
+    const recordNode = graph.getByRole("button", {name: /^déclarant1(?:\.|$)/});
+    assert.match(await recordNode.getAttribute("aria-description"), /Record · 26 fields/);
+    const recordInput = page.locator('details[data-input-path="déclarant1"]');
+    assert.equal(await recordInput.evaluate(details => details.open), false);
+    await recordNode.click();
+    const fieldFilter = recordInput.getByRole("searchbox", {name: "Find fields in déclarant1"});
+    await fieldFilter.fill("frais");
+    const outline = recordInput.getByRole("region", {name: "déclarant1 field structure"});
+    await outline.getByRole("button", {name: "déclarant1.frais_réels", exact: true}).click();
+    const field = recordInput.getByRole("combobox", {name: "déclarant1.frais_réels", exact: true});
+    assert.ok(await field.evaluate(select => document.activeElement === select));
+
     await page.getByLabel("Corpus", {exact: true}).selectOption("permit");
     const prepared = page.getByRole("region", {name: "Answered examples", exact: true});
     const run = page.waitForResponse(response => response.url().includes("/api/scope/permit")

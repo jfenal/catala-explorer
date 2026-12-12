@@ -51,6 +51,20 @@ export function inputProperties(schema) {
   return resolve(schema, schema).properties ?? {};
 }
 
+export function recordSummary(root, spec) {
+  const resolved = resolve(root, spec);
+  const optional = optionalCases(resolved);
+  const recordSpec = optional?.payload.payload ?? spec;
+  const shape = optional ? resolve(root, recordSpec) : resolved;
+  if (shape.type !== "object" || !shape.properties) return null;
+  const name = recordSpec?.$ref?.split("/").at(-1)?.replaceAll("~1", "/").replaceAll("~0", "~") ?? shape.title;
+  return {name, fields: Object.keys(shape.properties).length, properties: shape.properties, optional: Boolean(optional)};
+}
+
+function fieldCount(count) {
+  return `${count} ${count === 1 ? "field" : "fields"}`;
+}
+
 const templateHole = "…";
 
 function templateBlock(open, close, entries, depth) {
@@ -235,11 +249,82 @@ function Choices({choices, placeholder, ...control}) {
   </NativeSelect>;
 }
 
-function Branch({label, type, children, inputName, inputPath}) {
+function Branch({label, type, children, inputName, inputPath, initiallyOpen = true}) {
   return <Disclosure title={<><span>{identifierLabel(label)}</span>{type && <InputType type={type}/>}</>}
-    className={`${fullRow} pf-v6-u-text-break-word`} data-input-name={inputName} data-input-path={inputPath} open>
+    className={`${fullRow} pf-v6-u-text-break-word`} data-input-name={inputName} data-input-path={inputPath} open={initiallyOpen}>
     <div className="pf-v6-u-ml-sm">{children}</div>
   </Disclosure>;
+}
+
+function outlineType(schema, spec, record) {
+  return record ? `${record.optional ? "Optional record" : "Record"} · ${fieldCount(record.fields)}` : expectedType(schema, spec);
+}
+
+function RecordRow({schema, name, spec, path, ancestors, onInput}) {
+  const [open, setOpen] = useState(false);
+  const record = recordSummary(schema, spec);
+  const type = outlineType(schema, spec, record);
+  const target = path.join(".");
+  if (record && !ancestors.has(record.properties) && record.fields) {
+    const next = new Set(ancestors).add(record.properties);
+    return <Disclosure title={<>{identifierLabel(name)} <InputType type={type}/></>}
+      onToggle={event => setOpen(event.currentTarget.open)}>
+      {open && <div className="pf-v6-u-ml-sm">
+        <Button variant="link" onClick={() => onInput(target)}>Edit {identifierLabel(name)}</Button>
+        <RecordRows {...{schema, path, onInput}} properties={record.properties} ancestors={next}/>
+      </div>}
+    </Disclosure>;
+  }
+  return <div><Button variant="link" onClick={() => onInput(target)}>{identifierLabel(name)}</Button>
+    <InputType type={type}/></div>;
+}
+
+function RecordRows({schema, properties, path, ancestors, onInput}) {
+  return <ul className="pf-v6-c-list pf-m-plain">
+    {Object.entries(properties).map(([name, spec]) => <li key={name}>
+      <RecordRow {...{schema, name, spec, ancestors, onInput}} path={[...path, name]}/>
+    </li>)}
+  </ul>;
+}
+
+function searchRecord(schema, properties, path, query, ancestors, matches) {
+  for (const [name, spec] of Object.entries(properties)) {
+    const parts = [...path, name];
+    const target = parts.join(".");
+    const record = recordSummary(schema, spec);
+    if (parts.slice(1).map(identifierLabel).join(" ").toLocaleLowerCase().includes(query)) {
+      matches.push({target, type: outlineType(schema, spec, record)});
+    }
+    if (record && !ancestors.has(record.properties)) {
+      searchRecord(schema, record.properties, parts, query, new Set(ancestors).add(record.properties), matches);
+    }
+  }
+}
+
+function RecordOutline({schema, name, path, properties, onInput}) {
+  const [filter, setFilter] = useState("");
+  const outline = useRef(null);
+  const query = filter.trim().toLocaleLowerCase().replaceAll("_", " ");
+  const ancestors = new Set([properties]);
+  const matches = [];
+  if (query) searchRecord(schema, properties, path, query, ancestors, matches);
+  return <div className="pf-v6-l-stack pf-m-gutter">
+    <span className="pf-v6-c-form-control">
+      <input type="search" aria-label={`Find fields in ${name}`} placeholder="Find fields"
+        value={filter} onChange={event => {
+          outline.current.scrollTop = 0;
+          setFilter(event.target.value);
+        }}/>
+    </span>
+    <div ref={outline} className="record-outline" role="region" aria-label={`${name} field structure`}>
+      {!query ? <RecordRows {...{schema, properties, path, ancestors, onInput}}/>
+        : matches.length ? <ul className="pf-v6-c-list pf-m-plain">
+          {matches.map(({target, type}) => <li key={target}>
+            <Button variant="link" onClick={() => onInput(target)}>{target}</Button> <InputType type={type}/>
+          </li>)}
+        </ul> : <p>No matching fields.</p>}
+    </div>
+  </div>;
 }
 
 function Members({groups, path, required, editor}) {
@@ -284,10 +369,18 @@ function Field({name, spec, path, required, editor, inTable}) {
     </div>;
   }
   if (shape.type === "object" && shape.properties) {
-    return <Branch label={name} type={type} inputName={inputName} inputPath={inputPath}>
+    const record = inputName && recordSummary(schema, spec);
+    const fields = <>
       <Members groups={groupSiblings(Object.entries(shape.properties))} path={path}
         required={shape.required ?? []} editor={editor}/>
       {!required && <Button onClick={() => put(undefined)}>Omit record</Button>}
+    </>;
+    const label = record ? [record.name, "Record", fieldCount(record.fields)].filter(Boolean).join(" · ") : type;
+    return <Branch label={name} type={label} inputName={inputName} inputPath={inputPath} initiallyOpen={!record}>
+      {record ? <div className="pf-v6-l-stack pf-m-gutter">
+        <RecordOutline {...{schema, name, path}} properties={shape.properties} onInput={editor.onInput}/>
+        <Disclosure title="Edit fields">{fields}</Disclosure>
+      </div> : fields}
     </Branch>;
   }
   if (shape.type === "array" && shape.items) {
@@ -431,20 +524,23 @@ function ListEditor({item, path, required, allowsEmpty, editor, stored, put}) {
   </div>;
 }
 
-export function InputEditor({schema, layout, upstream, read, write, focus, revision, replay, only}) {
+export function InputEditor({schema, layout, upstream, read, write, focus, onInput, revision, replay, only}) {
   const container = useRef(null);
   const root = resolve(schema, schema);
   const entries = Object.entries(root.properties ?? {}).filter(([name]) => !only || only.has(name));
-  const editor = {schema, read, write, replay};
+  const editor = {schema, read, write, replay, onInput};
   const bags = [
     ["Upstream inputs", entries.filter(([name]) => upstream.has(name))],
     ["Other inputs", entries.filter(([name]) => !upstream.has(name))],
   ];
   useLayoutEffect(() => {
     if (!focus || layout === "json") return;
-    const path = CSS.escape(focus.path);
-    const target = container.current.querySelector(`[data-input-path="${path}"]`)
-      ?? container.current.querySelector(`[data-input-name="${CSS.escape(focus.name)}"]`);
+    const path = focus.path.split(".");
+    let target;
+    while (!target && path.length) {
+      target = container.current.querySelector(`[data-input-path="${CSS.escape(path.join("."))}"]`);
+      path.pop();
+    }
     if (target instanceof HTMLDetailsElement) target.open = true;
     for (let ancestor = target?.parentElement?.closest("details"); ancestor; ancestor = ancestor.parentElement.closest("details")) {
       ancestor.open = true;
