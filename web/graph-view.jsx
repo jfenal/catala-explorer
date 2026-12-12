@@ -336,7 +336,7 @@ export function Graph({
           const color = status === "open" ? "green" : status === "closed" ? "orange" : "grey";
           const canExplain = computationSource && (node.kind === "scope" || node.kind === "gate");
           const record = inputRecords?.get(node.field);
-          const recordLabel = record && `Record · ${record.fields} ${record.fields === 1 ? "field" : "fields"}`;
+          const recordLabel = record && `${record.payloadTag ? "Optional record" : "Record"} · ${record.fields} ${record.fields === 1 ? "field" : "fields"}`;
           return <foreignObject key={node.id} x={x} y={y} width={layout.widthLimit} height={height} opacity={dim ? .53 : 1}>
             <button type="button" className={`node pf-v6-c-button pf-m-control pf-m-small${node.id === selected ? " pf-m-clicked" : ""}
               pf-v6-u-p-xs pf-v6-u-font-size-sm pf-v6-u-text-wrap pf-v6-u-text-break-word pf-v6-u-text-align-start${dim ? " dim" : ""}${diff ? " changed" : ""}`}
