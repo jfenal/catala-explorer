@@ -2,7 +2,7 @@ import {Fragment, useEffect, useMemo, useState} from "react";
 import {dependencies} from "./api.js";
 import {scopeFlow, walk} from "./graph.js";
 import {Graph} from "./graph-view.jsx";
-import {Button, Code, Disclosure, Select} from "./ui.jsx";
+import {Button, Code, Disclosure} from "./ui.jsx";
 
 export function useRequest(key, load) {
   const [result, setResult] = useState(null);
@@ -51,7 +51,7 @@ export function DependencyLists({graph, selected, onSelect}) {
   </>;
 }
 
-function DependencyDiagram({label, flow, inspectLink, current, baseline, summary}) {
+export function DependencyDiagram({label, flow, inspectLink, current, baseline, summary}) {
   const [selected, setSelected] = useState(null);
   const [direction, setDirection] = useState("both");
   const displayed = useMemo(() => ({
@@ -116,33 +116,6 @@ export function EndToEnd({id, file, graph, onGraph}) {
         flow={flow} inspectLink={(_, scope) => <OpenScope {...{scope, scopes: local, file, onGraph}}/>}/>}
     </section>
   </div>;
-}
-
-export function ConfiguredWorkflows({workflows, space, metadata, onGraph}) {
-  const {data, error} = workflows;
-  const [selection, setSelection] = useState(space ?? metadata.configuredWorkflow);
-  const paths = data?.paths;
-  if (!data) return error ? <p role="alert">{error.message}</p> : <p role="status">Reading configured workflows…</p>;
-  if (!paths.length) return <p>No workflows configured.</p>;
-  const chosen = paths.find(path => path.id === selection) ?? paths[0];
-  return <section className="pf-v6-l-stack pf-m-gutter">
-    <h2 className="pf-v6-c-title pf-m-xl">Configured workflows</h2>
-    <Select id="compiler-configured-path" label="Configured path" value={chosen.id}
-      options={paths.map(path => [path.id, path.label ?? path.id])} onChange={next => {
-        metadata.configuredWorkflow = next;
-        setSelection(next);
-      }}/>
-    <ol className="pf-v6-c-list" aria-label="Configured stages">{chosen.stages.map(stage => {
-      const facts = Array.isArray(stage.fact_paths) ? stage.fact_paths : [];
-      return <li key={stage.id} className="pf-v6-u-text-break-word">
-        <code>{stage.id}</code>{" "}
-        {stage.file && stage.scope ? <Button variant="link" onClick={() => onGraph(stage.file, stage.scope, chosen.id)}>
-          {stage.scope}
-        </Button> : stage.scope}
-        {(facts.length > 0 || stage.kind) && <p>{facts.length ? facts.join(", ") : stage.kind}</p>}
-      </li>;
-    })}</ol>
-  </section>;
 }
 
 export function ObservedCalls({calls}) {

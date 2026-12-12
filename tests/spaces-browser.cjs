@@ -19,22 +19,24 @@ module.exports = async function verifySpaces(browser, url) {
     await steps.first().getByText("Handoff to Final review", {exact: true}).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 
+    await steps.first().getByRole("link", {name: "Initial review", exact: true}).click();
+    const stage = new URL(page.url()).searchParams.get("stage");
+    assert.ok(stage);
+    await page.reload();
+    assert.equal(await steps.first().getByRole("link", {name: "Initial review", exact: true}).getAttribute("aria-current"), "step");
     await steps.first().getByRole("link", {name: "Open scope graph", exact: true}).click();
-    await page.getByRole("region", {name: "Declared dependency graph", exact: true}).waitFor();
+    await page.getByRole("region", {name: "Scope graph", exact: true}).waitFor();
     let params = new URL(page.url()).searchParams;
     assert.equal(params.get("scope"), "PermitReview");
     assert.equal(params.get("space"), "application");
+    assert.equal(params.get("stage"), stage);
+    assert.equal(params.get("tab"), "structure");
     const breadcrumb = page.getByRole("navigation", {name: "Breadcrumb"});
     await breadcrumb.getByRole("link", {name: "Permit application", exact: true}).waitFor();
-    await page.getByLabel("Layer", {exact: true}).selectOption("order");
-    const configured = page.getByLabel("Configured path", {exact: true});
-    await configured.waitFor();
-    assert.equal(await configured.inputValue(), "application");
-    await page.getByRole("list", {name: "Configured stages"})
-      .getByRole("button", {name: "PermitReview", exact: true}).waitFor();
     await page.reload();
     await breadcrumb.getByRole("link", {name: "Permit application", exact: true}).click();
     await browse.getByRole("heading", {name: "Permit application", exact: true}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("stage"), stage);
 
     await page.goto(url + "/?corpus=permit&view=browse&browse=spaces&space=review");
     const independent = browse.getByRole("heading", {name: "Independent review", level: 2, exact: true});
@@ -54,6 +56,12 @@ module.exports = async function verifySpaces(browser, url) {
     await page.getByRole("combobox", {name: "Corpus", exact: true}).selectOption("local-1");
     await browse.getByRole("heading", {name: "Browse Permit example", exact: true}).waitFor();
     assert.equal(await spaces.count(), 0);
+
+    await page.goto(url + "/?corpus=permit&file=rules.catala_en&scope=PermitPipeline&tab=structure");
+    const graph = page.getByRole("region", {name: "Scope graph", exact: true});
+    const computation = graph.locator('button[data-kind="scope"]').first();
+    assert.equal(await computation.getAttribute("aria-description"), "Computation");
+    assert.equal(await computation.locator(".graph-node-role").textContent(), "Computation");
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

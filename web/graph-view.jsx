@@ -1,9 +1,11 @@
-import {useId, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {changed, edgeState, focused} from "./graph.js";
+import {ComputationTooltip} from "./graph-tooltip.jsx";
 import {Button, NativeSelect, Traversal} from "./ui.jsx";
 
-const kinds = {input: "Input", scope: "Scope / computation", gate: "Gate", external: "External",
-  output: "Outcome", dependency: "Dependency"};
+const kinds = {input: "Input", scope: "Computation", gate: "Gate", external: "External",
+  output: "Output", dependency: "Dependency"};
+const portKinds = new Set(["input", "scope", "gate", "output"]);
 const colors = {
   regular: "var(--pf-t--global--text--color--subtle)",
   live: "var(--pf-t--global--color--status--success--default)",
@@ -25,6 +27,39 @@ const zoomButtonClass = "pf-v6-u-py-0 pf-v6-u-px-xs pf-v6-u-font-size-xs";
 function routed(a, b) {
   return b.column - a.column > 2 || b.column - a.column === 2 && b.row === a.row;
 }
+
+function curvedLink(source, target) {
+  const sx = source.x + source.width / 2;
+  const sy = source.y + source.height / 2;
+  const tx = target.x + target.width / 2;
+  const ty = target.y + target.height / 2;
+  const dx = tx - sx;
+  const dy = ty - sy;
+  const horizontal = Math.abs(dx) * (source.height + target.height)
+    >= Math.abs(dy) * (source.width + target.width);
+  const sign = (horizontal ? dx : dy) >= 0 ? 1 : -1;
+  const ax = horizontal ? sx + sign * source.width / 2 : sx;
+  const ay = horizontal ? sy : sy + sign * source.height / 2;
+  const bx = horizontal ? tx - sign * (target.width / 2 + 4) : tx;
+  const by = horizontal ? ty : ty - sign * (target.height / 2 + 4);
+  const reach = 0.45 * Math.max(12, Math.abs(horizontal ? bx - ax : by - ay));
+  const cx = horizontal ? sign * reach : 0;
+  const cy = horizontal ? 0 : sign * reach;
+  return {
+    path: `M${ax} ${ay} C${ax + cx} ${ay + cy} ${bx - cx} ${by - cy} ${bx} ${by}`,
+    from: [ax, ay],
+    to: [bx + (horizontal ? sign * 4 : 0), by + (horizontal ? 0 : sign * 4)],
+  };
+}
+
+function withinCanvas(node, x, y, {width, height}) {
+  return {
+    x: Math.max(4, Math.min(x, width - node.width - 4)),
+    y: Math.max(4, Math.min(y, height - node.height - 4)),
+  };
+}
+
+const arrowMoves = {ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12]};
 
 function positionGraph(graph, available, nodeSizes) {
   const columns = Math.max(0, ...graph.nodes.map(node => node.column)) + 1;
@@ -53,38 +88,69 @@ function positionGraph(graph, available, nodeSizes) {
     }];
   }));
   let lane = 0;
-  const paths = graph.edges.map(edge => {
+  const links = graph.edges.map(edge => {
     const source = positions.get(edge.source);
     const target = positions.get(edge.target);
     const ax = source.x + source.width;
     const ay = source.y + source.height / 2;
     const bx = target.x - 4;
     const by = target.y + target.height / 2;
+    const ports = {from: [ax, ay], to: [target.x, by]};
     if (!routed(source, target)) {
       const mid = (ax + bx) / 2;
-      return `M${ax} ${ay} C${mid} ${ay} ${mid} ${by} ${bx} ${by}`;
+      return {...ports, path: `M${ax} ${ay} C${mid} ${ay} ${mid} ${by} ${bx} ${by}`};
     }
     const rail = bottom + 8 + lane++ * 11;
     const departure = source.x + widthLimit + 10;
     const arrival = bx - 10;
     const radius = 8;
-    return [
+    const path = [
       `M${ax} ${ay} H${departure - radius}`,
       `Q${departure} ${ay} ${departure} ${ay + radius} V${rail - radius}`,
       `Q${departure} ${rail} ${departure + radius} ${rail} H${arrival - radius}`,
       `Q${arrival} ${rail} ${arrival} ${rail - radius} V${by + radius}`,
       `Q${arrival} ${by} ${arrival + radius} ${by} H${bx}`,
     ].join(" ");
+    return {...ports, path};
   });
-  return {width, height: bottom + lane * 11 + 23, widthLimit, positions, paths};
+  return {width, height: bottom + lane * 11 + 23, widthLimit, positions, links};
 }
 
 export function Graph({
-  graph, label, viewportId, canvasId, selected, direction, current, baseline, summary, onSelect, onDirectionChange, roomy = false,
+  graph, label, viewportId, canvasId, selected, direction, current, baseline, summary, onSelect, onDirectionChange,
+  layoutKey, computationSource, roomy = false,
 }) {
   const marker = useId();
   const regionId = viewportId ?? `${marker}-viewport`;
+  const instructionsId = `${marker}-arrange-instructions`;
+  const tooltipId = `${marker}-computation`;
   const viewport = useRef(null);
+  const canvas = useRef(null);
+  const drag = useRef(null);
+  const ignoreClick = useRef(false);
+  const hideTimer = useRef(null);
+  const [hovered, setHovered] = useState(null);
+  const [keyboardFocus, setKeyboardFocus] = useState(null);
+  const tooltip = hovered ?? keyboardFocus;
+  const tooltipNode = tooltip && graph.nodes.find(node => node.id === tooltip.id);
+  const closeHover = () => {
+    clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setHovered(null), 150);
+  };
+  useEffect(() => () => clearTimeout(hideTimer.current), []);
+  useEffect(() => {
+    if (!tooltipNode) return;
+    const escape = event => {
+      if (event.key === "Escape") {
+        setHovered(null);
+        setKeyboardFocus(null);
+      }
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [tooltipNode]);
+  const [arranging, setArranging] = useState(false);
+  const [offsets, setOffsets] = useState(() => new Map());
   const [height, setHeight] = useState("auto");
   const [zoom, setZoom] = useState(100);
   const [viewportSize, setViewportSize] = useState({width: 0, height: 0, maxHeight: Infinity});
@@ -125,7 +191,67 @@ export function Graph({
   }, [graph.nodes]);
   const available = viewportSize.width;
   const layout = useMemo(() => positionGraph(graph, available, nodeSizes), [graph, available, nodeSizes]);
+  const graphKey = useMemo(() => layoutKey ?? JSON.stringify([
+    label, graph.nodes.map(({id, title}) => [id, title]),
+    graph.edges.map(({source, target}) => [source, target]),
+  ]), [layoutKey, label, graph.nodes, graph.edges]);
+  useLayoutEffect(() => {
+    drag.current = null;
+    ignoreClick.current = false;
+    setOffsets(previous => previous.size ? new Map() : previous);
+  }, [graphKey]);
+  const positions = new Map(layout.positions);
+  for (const [id, offset] of offsets) {
+    const node = layout.positions.get(id);
+    if (node) positions.set(id, {...node, ...withinCanvas(node, node.x + offset.x, node.y + offset.y, layout)});
+  }
+  const move = (id, x, y) => {
+    const node = layout.positions.get(id);
+    const next = withinCanvas(node, x, y, layout);
+    setOffsets(previous => {
+      const positions = new Map(previous);
+      if (next.x === node.x && next.y === node.y) positions.delete(id);
+      else positions.set(id, {x: next.x - node.x, y: next.y - node.y});
+      return positions;
+    });
+  };
+  const point = event => new DOMPoint(event.clientX, event.clientY).matrixTransform(canvas.current.getScreenCTM().inverse());
+  const startDrag = (event, id) => {
+    if (event.button !== 0 || !event.isPrimary || (!arranging && event.pointerType !== "mouse")) return;
+    ignoreClick.current = false;
+    drag.current = {id, pointerId: event.pointerId, start: point(event), origin: positions.get(id),
+      clientX: event.clientX, clientY: event.clientY, moved: false};
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const moveDrag = event => {
+    const gesture = drag.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    if (!gesture.moved) {
+      if (Math.hypot(event.clientX - gesture.clientX, event.clientY - gesture.clientY) < 4) return;
+      gesture.moved = true;
+      setHovered(null);
+      setKeyboardFocus(null);
+    }
+    const cursor = point(event);
+    move(gesture.id, gesture.origin.x + cursor.x - gesture.start.x, gesture.origin.y + cursor.y - gesture.start.y);
+  };
+  const finishDrag = event => {
+    if (drag.current?.pointerId !== event.pointerId) return;
+    ignoreClick.current = event.type === "pointerup" && drag.current.moved;
+    drag.current = null;
+  };
   const visible = selected == null ? null : focused(graph.edges, selected, direction);
+  const nodeKinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
+  const ports = new Map();
+  const links = graph.edges.map((edge, index) => {
+    const link = offsets.has(edge.source) || offsets.has(edge.target)
+      ? curvedLink(positions.get(edge.source), positions.get(edge.target)) : layout.links[index];
+    for (const [id, [x, y]] of [[edge.source, link.from], [edge.target, link.to]]) {
+      const kind = nodeKinds.get(id);
+      if (portKinds.has(kind)) ports.set(JSON.stringify([id, x, y]), {id, x, y, kind});
+    }
+    return link;
+  });
   const autoLimit = roomy ? windowHeight * 2 / 3 : viewportSize.maxHeight;
   const heightLimit = height === "auto" ? autoLimit : height === "fit" ? Infinity : viewportSize.height || Infinity;
   const scale = zoom === "fit" ? Math.min(1, (available || layout.width) / layout.width, heightLimit / layout.height) : zoom / 100;
@@ -162,6 +288,15 @@ export function Graph({
           disabled={percentage >= maximumZoom} onClick={() => changeZoom(zoomStep)}>+</Button>
         <Button className={zoomButtonClass} aria-controls={regionId} aria-pressed={zoom === "fit"} onClick={() => setZoom("fit")}>Fit</Button>
       </div>
+      <Button className={zoomButtonClass} aria-controls={regionId} aria-pressed={arranging}
+        aria-describedby={arranging ? instructionsId : undefined}
+        title="Enable touch and arrow-key arrangement"
+        onClick={() => setArranging(value => !value)}>Arrange</Button>
+      {arranging &&
+        <span id={instructionsId} className="pf-v6-u-screen-reader">Drag with touch or move a focused node with the arrow keys.</span>}
+      {(arranging || offsets.size > 0) &&
+        <Button className={zoomButtonClass} aria-controls={regionId} disabled={!offsets.size}
+          onClick={() => setOffsets(new Map())}>Reset layout</Button>}
     </div>
     {onDirectionChange && <div className="pf-v6-c-panel__header pf-v6-u-p-xs pf-v6-l-flex pf-m-align-items-center pf-m-gap-xs">
       <NativeSelect compact aria-label="Focus node" aria-controls={regionId} value={selected ?? ""}
@@ -173,7 +308,8 @@ export function Graph({
     </div>}
     <div ref={viewport} id={regionId} className={`${scrollClass}${fixedHeight ? ` pf-v6-u-h-${fixedHeight}` : ""}`}
       role="region" aria-label={label} tabIndex={0}>
-      <svg className="pf-v6-u-display-block pf-v6-u-mx-auto" id={canvasId} width={scaledWidth} height={scaledHeight}
+      <svg ref={canvas} className="graph-canvas pf-v6-u-display-block pf-v6-u-mx-auto" data-arranging={arranging || undefined}
+        id={canvasId} width={scaledWidth} height={scaledHeight}
         viewBox={`0 0 ${layout.width} ${layout.height}`}>
         <defs>{Object.entries(colors).map(([key, color]) => <marker key={key}
           id={`${marker}-${key}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
@@ -184,36 +320,71 @@ export function Graph({
           const delta = baseline && current && mode !== edgeState(edge, baseline);
           const color = mode === "flow" ? "regular" : mode === "active" ? delta ? "changed" : "live"
             : mode === "inactive" && delta ? "stopped" : "muted";
-          return <path className="connector" key={index} d={layout.paths[index]} fill="none" strokeLinejoin="round"
+          return <path className="connector" key={index} d={links[index].path} fill="none" strokeLinejoin="round"
             stroke={colors[color]} markerEnd={`url(#${marker}-${color})`} strokeWidth={delta ? 2.6 : 1.5}
             opacity={visible && !visible.links.has(edge) ? .37 : 1}
             strokeDasharray={mode === "inactive" ? "5 5" : mode === "unknown" ? "2 4" : undefined}
             data-source={edge.source} data-target={edge.target} data-state={mode}><title>{edge.label}</title></path>;
         })}</g>
         {graph.nodes.map(node => {
-          const {x, y, height} = layout.positions.get(node.id);
+          const {x, y, height} = positions.get(node.id);
           const item = current?.nodes[node.id];
           const diff = changed(baseline?.nodes[node.id], item);
           const dim = visible && !visible.nodes.has(node.id);
           const description = item ? summary(node, item) : graph.static ? "" : "Awaiting run";
           const status = item?.status;
           const color = status === "open" ? "green" : status === "closed" ? "orange" : "grey";
+          const canExplain = computationSource && (node.kind === "scope" || node.kind === "gate");
           return <foreignObject key={node.id} x={x} y={y} width={layout.widthLimit} height={height} opacity={dim ? .53 : 1}>
             <button type="button" className={`node pf-v6-c-button pf-m-control pf-m-small${node.id === selected ? " pf-m-clicked" : ""}
               pf-v6-u-p-xs pf-v6-u-font-size-sm pf-v6-u-text-wrap pf-v6-u-text-break-word pf-v6-u-text-align-start${dim ? " dim" : ""}${diff ? " changed" : ""}`}
-              title={node.title} data-id={node.id} data-kind={node.kind} data-status={status ?? "pending"}
-              aria-pressed={node.id === selected} aria-label={[node.title, description, diff ? "Changed from baseline" : ""].filter(Boolean).join(". ")}
-              onClick={() => onSelect(node.id)}>
+              title={canExplain ? undefined : node.title} data-id={node.id} data-kind={node.kind} data-status={status ?? "pending"}
+              aria-description={kinds[node.kind]} aria-pressed={node.id === selected}
+              aria-describedby={canExplain && tooltipNode?.id === node.id ? tooltipId : undefined}
+              aria-label={[node.title, description, diff ? "Changed from baseline" : ""].filter(Boolean).join(". ")}
+              onPointerEnter={canExplain ? event => {
+                if (event.pointerType === "touch" || drag.current) return;
+                clearTimeout(hideTimer.current);
+                setHovered({id: node.id, element: event.currentTarget});
+              } : undefined}
+              onPointerLeave={canExplain ? closeHover : undefined}
+              onFocus={canExplain ? event => {
+                if (!event.currentTarget.matches(":focus-visible")) return;
+                clearTimeout(hideTimer.current);
+                setHovered(null);
+                setKeyboardFocus({id: node.id, element: event.currentTarget});
+              } : undefined}
+              onBlur={canExplain ? () => setKeyboardFocus(null) : undefined}
+              onPointerDown={event => startDrag(event, node.id)} onPointerMove={moveDrag}
+              onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}
+              onKeyDown={event => {
+                const delta = arranging && arrowMoves[event.key];
+                if (!delta) return;
+                event.preventDefault();
+                move(node.id, x + delta[0], y + delta[1]);
+              }}
+              onClick={event => {
+                if (!ignoreClick.current || event.detail === 0) onSelect(node.id);
+                ignoreClick.current = false;
+              }}>
               <span className="pf-v6-l-stack pf-v6-u-min-width">
-                <small>{kinds[node.kind]}</small><strong>{node.title}</strong>
+                <small className="graph-node-role">{kinds[node.kind]}</small><strong>{node.title}</strong>
                 {description && <span className={`pf-v6-c-label pf-m-${color} pf-m-compact pf-v6-u-text-wrap`}>
-                  <span className="pf-v6-c-label__content">{diff && <span aria-hidden="true">◆ </span>}<span>{description}</span></span>
+                  <span className="pf-v6-c-label__content">{diff && <span aria-hidden="true">◆ </span>}
+                    <span className="graph-node-value">{description}</span>
+                  </span>
                 </span>}
               </span>
             </button>
           </foreignObject>;
         })}
+        <g aria-hidden="true" pointerEvents="none">{[...ports].map(([key, {id, x, y, kind}]) =>
+          <circle key={key} className="graph-port" data-node={id} data-kind={kind} cx={x} cy={y} r={2.5}
+            opacity={visible && !visible.nodes.has(id) ? .53 : 1}/>)}</g>
       </svg>
     </div>
+    {tooltipNode && <ComputationTooltip key={tooltipNode.id} id={tooltipId} node={tooltipNode} anchor={tooltip.element}
+      {...computationSource} observed={current?.nodes[tooltipNode.id]?.source}
+      onEnter={() => clearTimeout(hideTimer.current)} onLeave={closeHover}/>}
   </div>;
 }
