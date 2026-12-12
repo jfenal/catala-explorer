@@ -47,24 +47,20 @@ function useLocation() {
   return [route, navigate];
 }
 
-function Masthead({id, corpora, onCorpus, onHome, onFind, onBrowse, browse, findButton, sidebarOpen, toggleSidebar}) {
+function Masthead({id, corpora, onCorpus, onHome, sidebarOpen, sidebarToggle, toggleSidebar}) {
   return <header className="pf-v6-c-masthead pf-m-display-inline-on-md">
     <div className="pf-v6-c-masthead__main">
       <div className="pf-v6-c-masthead__toggle">
-        <Button variant="plain" aria-label="Toggle navigation" aria-controls="app-sidebar"
+        <Button ref={sidebarToggle} variant="plain" aria-label="Toggle navigation" aria-controls="app-sidebar"
           aria-expanded={sidebarOpen} onClick={toggleSidebar}>☰</Button>
       </div>
-      <div className="pf-v6-c-masthead__brand pf-v6-l-flex pf-m-gap-sm">
+      <div className="pf-v6-c-masthead__brand">
         <Button variant="link" onClick={onHome}>Catala Explorer</Button>
-        <Button variant={browse ? "primary" : "secondary"} disabled={!id} aria-current={browse ? "page" : undefined}
-          onClick={onBrowse}>Browse corpus</Button>
       </div>
     </div>
     <div className="pf-v6-c-masthead__content">
       <div className="pf-v6-c-toolbar pf-m-static pf-m-compact"><div className="pf-v6-c-toolbar__content">
         <div className="pf-v6-c-toolbar__content-section">
-          <div className="pf-v6-c-toolbar__item"><button ref={findButton} type="button" className="pf-v6-c-button pf-m-secondary pf-m-small"
-            aria-keyshortcuts="Control+k Meta+k" onClick={onFind}>Find</button></div>
           <div className="pf-v6-c-toolbar__group pf-m-align-end">
             <div className="pf-v6-c-toolbar__item"><AppearanceControls/></div>
             <div className="pf-v6-c-toolbar__item">
@@ -78,7 +74,7 @@ function Masthead({id, corpora, onCorpus, onHome, onFind, onBrowse, browse, find
   </header>;
 }
 
-function ExplorerSidebar({id, catalog, route, resolved, index, open, onNavigate, onOpen, scopeKey}) {
+function ExplorerSidebar({id, catalog, route, resolved, index, open, onNavigate, onOpen, onFind, findLink, scopeKey}) {
   const file = route.file ?? catalog.entry;
   const scopes = index?.scopes ?? [];
   const filter = route.filter ?? "";
@@ -105,7 +101,9 @@ function ExplorerSidebar({id, catalog, route, resolved, index, open, onNavigate,
       <nav className="pf-v6-c-nav" aria-label="Explorer views">
         <ul className="pf-v6-c-nav__list">
           {links.map(({key, label, target}) => <li key={key} className="pf-v6-c-nav__item">
-            <WorkspaceLink to={target} onNavigate={onNavigate} aria-current={current === key ? "page" : undefined}
+            <WorkspaceLink to={target} onNavigate={key === "home" ? onFind : onNavigate}
+              ref={key === "home" ? findLink : undefined} aria-keyshortcuts={key === "home" ? "Control+k Meta+k" : undefined}
+              aria-current={current === key ? "page" : undefined}
               className={`pf-v6-c-nav__link${current === key ? " pf-m-current" : ""}`}>{label}</WorkspaceLink>
           </li>)}
         </ul>
@@ -434,7 +432,8 @@ function App() {
     return () => desktop.removeEventListener("change", resize);
   }, []);
   const search = useRef(null);
-  const findButton = useRef(null);
+  const findLink = useRef(null);
+  const sidebarToggle = useRef(null);
   const main = useRef(null);
   const storage = useRef(new Map());
   const [query, setQuery] = useState("");
@@ -489,7 +488,8 @@ function App() {
     main.current?.parentElement?.scrollTo(0, 0);
   };
   const onFind = () => {
-    if (scopeKey || route.browse || route.analysis) navigate({corpus: id});
+    if (scopeKey || route.browse || route.analysis) navigate({corpus: id, filter: route.filter});
+    if (!desktop.matches) setSidebarOpen(false);
     requestAnimationFrame(() => search.current?.focus());
   };
   useFind(onFind);
@@ -503,12 +503,11 @@ function App() {
   };
   return <div className="pf-v6-c-page">
     <div className="pf-v6-c-skip-to-content"><a className="pf-v6-c-button pf-m-primary" href="#main-content">Skip to content</a></div>
-    <Masthead {...{id, corpora, onHome, onFind, findButton, sidebarOpen}} browse={route.browse}
+    <Masthead {...{id, corpora, onHome, sidebarOpen, sidebarToggle}}
       toggleSidebar={() => setSidebarOpen(open => !open)}
-      onBrowse={() => onBrowse(route.browseSpaces || activeSpace ? spaceRoute : undefined)}
       onCorpus={corpus => {setQuery(""); navigate({corpus, browse: route.browse,
         browseSpaces: route.browseSpaces && corpora[corpus].configured_workflows});}}/>
-    {catalog && <ExplorerSidebar {...{id, catalog, route, resolved, onOpen, scopeKey}}
+    {catalog && <ExplorerSidebar {...{id, catalog, route, resolved, onOpen, onFind, findLink, scopeKey}}
       index={index.data} open={sidebarOpen} onNavigate={onSidebar}/>}
     <div className="pf-v6-c-page__main-container" onClick={() => {if (!desktop.matches) setSidebarOpen(false);}}>
       <main ref={main} id="main-content" className="pf-v6-c-page__main" tabIndex={-1}>
@@ -522,7 +521,7 @@ function App() {
             {route.analysis ? <CorpusAnalysis {...{id, catalog, route, corpora, navigate, onOpen}}/>
               : route.browse ? <CorpusBrowse key={id} {...{id, catalog, route, onOpen, onBrowse, workflows}} {...index}/>
               : !scopeKey ? <CorpusHome {...{id, catalog, query, setQuery, onOpen}} {...index}
-              searchRef={search} returnFocus={() => findButton.current?.focus()}/>
+              searchRef={search} returnFocus={() => (sidebarOpen ? findLink : sidebarToggle).current?.focus()}/>
               : opened.error ? <div role="alert"><p>Scope unavailable</p><Code>{opened.error.message}</Code></div>
                 : !opened.data ? <p role="status">Reading the scope from Catala…</p>
                   : <Workspace key={scopeKey} {...{id, navigate, onOpen, workflows}} route={resolved}
