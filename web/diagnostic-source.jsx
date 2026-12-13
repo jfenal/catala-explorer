@@ -23,12 +23,6 @@ function SourceLocation({corpus, file, line}) {
   </Disclosure>;
 }
 
-export function DiagnosticSource({corpus, message}) {
-  const locations = new Map();
-  for (const match of message.matchAll(/([\p{L}\p{N}_./ -]+\.catala_[a-z]{2}(?:\.md)?):(\d+)/giu)) {
-    const file = match[1].trim();
-    const line = match[2];
-    locations.set(`${file}:${line}`, {file, line});
-  }
-  return [...locations].map(([key, location]) => <SourceLocation key={key} corpus={corpus} {...location}/>);
+export function DiagnosticSource({corpus, locations}) {
+  return locations.map(({file, line}) => <SourceLocation key={`${file}:${line}`} {...{corpus, file, line}}/>);
 }

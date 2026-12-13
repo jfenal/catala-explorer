@@ -28,6 +28,7 @@ from .discovery import describe_scope, observe_scope, scope_signature
 from .json_types import JsonObject
 from .outline import source_outline
 from .pack import CorpusPack
+from .replay_diagnostic import compiler_input_paths, compiler_source_locations
 from .trace import (
     at,
     call_sequence,
@@ -45,9 +46,24 @@ CORPUS_PRESETS = PROJECT / "examples/corpora.json"
 class InputError(ValueError):
     """An input failed validation before reaching the compiler."""
 
+    def __init__(self, message: str, *, paths: Sequence[str] = ()) -> None:
+        super().__init__(message)
+        self.paths = list(paths)
+
 
 class ReplayError(RuntimeError):
     """A local corpus, compiler, or trace was unavailable."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        compiler_root: Path | None = None,
+        diagnostic: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.compiler_root = compiler_root
+        self.diagnostic = diagnostic or message
 
 
 def load_scenario(path: Path) -> JsonObject:
@@ -284,7 +300,18 @@ class Explorer:
             exit_code=result.returncode,
         )
         if result.returncode:
-            raise ReplayError((result.stderr or result.stdout).strip()[-7000:])
+            diagnostic = (result.stderr or result.stdout).strip()
+            message = diagnostic
+            if len(diagnostic) > 7000:
+                details = diagnostic.partition("Expected JSON object of the form:")[
+                    0
+                ].rstrip()
+                message = (
+                    details
+                    if len(details) < len(diagnostic) and len(details) <= 7000
+                    else diagnostic[:4000] + "\n…\n" + diagnostic[-2997:]
+                )
+            raise ReplayError(message, compiler_root=root, diagnostic=diagnostic)
         return result.stdout
 
     def _stdlib(self) -> Path:
@@ -560,6 +587,20 @@ class Explorer:
             raise InputError("Source line is outside the selected file.")
         return result
 
+    def replay_diagnostic(
+        self, name: str, error: ReplayError, facts: object
+    ) -> JsonObject:
+        payload: JsonObject = {"error": str(error)}
+        if error.compiler_root is None:
+            return payload
+        root, _ = self._compiler_context(name)
+        if isinstance(facts, dict):
+            payload["inputs"] = compiler_input_paths(error.diagnostic, facts)
+        payload["sources"] = compiler_source_locations(
+            error.diagnostic, error.compiler_root, root, set(self.demo(name)["files"])
+        )
+        return payload
+
     @lru_cache(maxsize=64)
     def exceptions(
         self,
@@ -685,7 +726,9 @@ class Explorer:
             if field["required"] and key not in facts
         )
         if check_required and missing:
-            raise InputError("Supply the required inputs: " + ", ".join(missing))
+            raise InputError(
+                "Supply the required inputs: " + ", ".join(missing), paths=missing
+            )
         with TemporaryDirectory(prefix="scope-", dir=self.scratch) as temporary:
             trace = Path(temporary) / "trace.json"
             source_roots = self._interpret_scope(
@@ -843,8 +886,10 @@ class Explorer:
 def validate(demo: JsonObject, facts: object) -> JsonObject:
     fields = {field["id"]: field for field in demo["fields"]}
     required = {key for key, field in fields.items() if field.get("required", True)}
-    if not isinstance(facts, dict) or not required <= facts.keys() <= fields.keys():
+    if not isinstance(facts, dict) or not facts.keys() <= fields.keys():
         raise InputError("Supply the editable facts for this scenario.")
+    if missing := sorted(required - facts.keys()):
+        raise InputError("Supply the editable facts for this scenario.", paths=missing)
     for key, value in facts.items():
         field = fields[key]
         label = field["label"]
@@ -853,22 +898,26 @@ def validate(demo: JsonObject, facts: object) -> JsonObject:
                 parsed = date.fromisoformat(value)
             except (ValueError, TypeError) as error:
                 raise InputError(
-                    f"{label} needs a valid date in YYYY-MM-DD format."
+                    f"{label} needs a valid date in YYYY-MM-DD format.", paths=[key]
                 ) from error
             if parsed.isoformat() != value or not field["min"] <= value <= field["max"]:
                 raise InputError(
-                    f"{label} must be between {field['min']} and {field['max']}."
+                    f"{label} must be between {field['min']} and {field['max']}.",
+                    paths=[key],
                 )
         elif field["type"] == "integer":
             if type(value) is not int or not field["min"] <= value <= field["max"]:
                 raise InputError(
-                    f"{label} needs a whole number between {field['min']} and {field['max']}."
+                    f"{label} needs a whole number between {field['min']} and {field['max']}.",
+                    paths=[key],
                 )
         elif field["type"] == "choice":
             if value not in [option["value"] for option in field["options"]]:
-                raise InputError(f"{label} needs one of the listed choices.")
+                raise InputError(
+                    f"{label} needs one of the listed choices.", paths=[key]
+                )
         elif field["type"] == "boolean" and type(value) is not bool:
-            raise InputError(f"{label} needs a yes or no value.")
+            raise InputError(f"{label} needs a yes or no value.", paths=[key])
     return facts
 
 
