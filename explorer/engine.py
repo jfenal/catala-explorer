@@ -213,13 +213,23 @@ class Explorer:
         }
 
     @lru_cache(maxsize=32)
-    def outline(self, name: str) -> JsonObject:
+    def _outline(self, name: str) -> JsonObject:
         files: list[str] = self.demo(name)["files"]
         if not files:
             return {"scopes": [], "files": []}
         root = self.corpora[name].root if name in self.corpora else self._root(name)
         sources = [file for file in files if not Corpus.is_test_source(file)]
         return {"scopes": source_outline(root, sources), "files": sources}
+
+    def outline(self, name: str) -> JsonObject:
+        outline = self._outline(name)
+        return {
+            "files": outline["files"],
+            "scopes": [
+                {key: value for key, value in item.items() if key != "input_only"}
+                for item in outline["scopes"]
+            ],
+        }
 
     @lru_cache(maxsize=32)
     def scenarios(self, name: str, file: str | None = None) -> JsonObject:
@@ -601,6 +611,28 @@ class Explorer:
         )
         return payload
 
+    def _rule_variables(
+        self, name: str, file: str, scope: str, graph: JsonObject
+    ) -> list[str]:
+        compiled = graph.get("compiled_file", file)
+        declarations = [
+            item
+            for item in self._outline(name)["scopes"]
+            if item["scope"] == scope
+            and (
+                item["file"] in (file, compiled)
+                or compiled in self._including_sources(name, item["file"])
+            )
+        ]
+        excluded = {"assert"}
+        if len(declarations) == 1:
+            excluded.update(declarations[0]["input_only"])
+        return [
+            variable
+            for variable in graph["intra_scopes"][scope]["nodes"].values()
+            if variable not in excluded
+        ]
+
     @lru_cache(maxsize=64)
     def exceptions(
         self,
@@ -615,6 +647,15 @@ class Explorer:
         selected = graph["intra_scopes"].get(scope)
         if selected is None or variable not in selected["nodes"].values():
             raise InputError("Select a variable that Catala exposes for this scope.")
+        if variable not in self._rule_variables(name, file, scope, graph):
+            return {
+                "scope": scope,
+                "variable": variable,
+                "trees": [],
+                "reason": "Assertions are shown in the dependency graph."
+                if variable == "assert"
+                else "This variable is supplied as a scope input.",
+            }
         root, includes = self._compiler_context(name)
         compiled = graph.get("compiled_file") or file
         raw = self._run(
@@ -684,6 +725,7 @@ class Explorer:
             **describe_scope(scope, graphs[scope], inputs, outputs),
             "compiled_file": compiled,
             "scopes": list(graphs),
+            "rule_variables": self._rule_variables(name, file, scope, graph),
         }
 
     def _scope_schemas(

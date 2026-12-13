@@ -231,6 +231,26 @@ async function testWorkspace() {
     const payloadField = optionalRecord.getByRole("combobox", {name: "déclarant2.Déclaration.frais_réels", exact: true});
     assert.ok(await payloadField.evaluate(select => document.activeElement === select));
 
+    await page.goto(url + "/?" + new URLSearchParams({
+      corpus: "fr", view: "corpus", file: "impot_revenu/impot_revenu.catala_fr",
+    }));
+    const experiments = page.getByRole("region", {name: "Compiler experiments", exact: true});
+    const scopes = experiments.getByLabel("Scope for rule exceptions", {exact: true});
+    await scopes.selectOption("TraitementsSalairesDéclarant");
+    const variables = experiments.getByLabel("Explain variable", {exact: true});
+    await variables.selectOption("abattement_pensions_retraites_rentes");
+    for (const name of ["revenus", "année_revenus", "assert"]) {
+      assert.equal(await variables.locator("option").filter({hasText: new RegExp(`^${name}$`)}).count(), 0);
+    }
+    await experiments.locator("summary").getByText("Rule exceptions", {exact: true}).click();
+    await experiments.locator("mark").first().waitFor();
+    assert.equal(await experiments.getByRole("alert").count(), 0);
+    await scopes.selectOption("TraitementsSalairesFoyerFiscal");
+    await variables.selectOption("revenu_brut_global");
+    const rules = experiments.locator("summary").getByText("Rule exceptions", {exact: true});
+    if (!await rules.evaluate(summary => summary.closest("details").open)) await rules.click();
+    await experiments.getByText("Article 13", {exact: false}).first().waitFor();
+
     await page.getByLabel("Corpus", {exact: true}).selectOption("permit");
     const prepared = page.getByRole("region", {name: "Answered examples", exact: true});
     const run = page.waitForResponse(response => response.url().includes("/api/scope/permit")

@@ -19,7 +19,8 @@ PORT = re.compile(
     r"internal|interne|wewnętrzny|output|résultat|wyjście)"
     r"[ \t]+(?:(output|résultat|wyjście)[ \t]+)?([^\W\d]\w*)"
 )
-INPUTS = {"input", "entrée", "wejście", "context", "contexte", "kontekst"}
+INPUT_ONLY = {"input", "entrée", "wejście"}
+INPUTS = INPUT_ONLY | {"context", "contexte", "kontekst"}
 OUTPUTS = {"output", "résultat", "wyjście"}
 
 
@@ -50,6 +51,9 @@ def source_outline(root: Path, files: list[str]) -> list[JsonObject]:
                         "scope": match[1],
                         "line": text.count("\n", 0, block.start(1) + match.start()) + 1,
                         "inputs": [name for mode, _, name in ports if mode in INPUTS],
+                        "input_only": [
+                            name for mode, _, name in ports if mode in INPUT_ONLY
+                        ],
                         "outputs": [
                             name
                             for mode, output, name in ports

@@ -71,7 +71,7 @@ export function StaticExceptions({id, file, scope, variable, observedSource}) {
       <Disclosure title="Catala diagnostic"><Code>{error.message}</Code></Disclosure>
     </div> : data ? data.trees.length
       ? <RuleBranches trees={data.trees} observedSource={observedSource}/>
-      : <p>Catala returned no definitions for this variable.</p>
+      : <p>{data.reason ?? "Catala returned no definitions for this variable."}</p>
       : <p role="status">Reading candidate rules…</p>}
   </Disclosure>;
 }
@@ -269,9 +269,11 @@ function RevisionComparison({id, file, scopes, scope, corpora, active}) {
   </Disclosure>;
 }
 
-export function CompilerExperiments({id, file, scope, corpora, graph, active, onGraph}) {
+export function CompilerExperiments({id, file, scope, corpora, graph, active, onGraph, onScope}) {
   const uid = useId();
-  const variables = Object.values(graph?.intra_scopes[scope]?.nodes ?? {});
+  const scopes = Object.keys(graph?.intra_scopes ?? {});
+  const {data: signature, error} = useData(scope ? scopeRoute(id, file, scope) : null);
+  const variables = signature?.rule_variables ?? [];
   const [variable, setVariable] = useState(null);
   const currentNode = active?.demo.nodes.find(node => node.id === active.selected);
   const observed = active?.auto?.discovery.scope === scope && (active.auto.file === file || active.compiledFile === file);
@@ -279,6 +281,11 @@ export function CompilerExperiments({id, file, scope, corpora, graph, active, on
     ? currentNode.title : variables[0];
   if (!file || !graph) return null;
   return <section className="pf-v6-l-stack pf-m-gutter pf-v6-u-my-lg" aria-label="Compiler experiments">
+    {scopes.length > 0 && <Select id={`${uid}-scope`} label="Scope for rule exceptions" value={scope}
+      options={scopes.map(name => [name, name])} onChange={onScope}/>}
+    {scope && !signature && !error && <p role="status">Reading rule variables…</p>}
+    {error && <p role="alert">Catala could not read the scope signature. {error.message}</p>}
+    {signature && !variables.length && <p>This scope has no variables with Catala rules to explain.</p>}
     {variables.length > 0 && <div>
       <Select id={uid} label="Explain variable" value={chosen}
         options={[...new Set(variables)].map(name => [name, name])} onChange={setVariable}/>
@@ -286,6 +293,6 @@ export function CompilerExperiments({id, file, scope, corpora, graph, active, on
         observedSource={observed && currentNode?.title === chosen ? active.current?.nodes[currentNode.id]?.source : null}/>
     </div>}
     <CorpusMap {...{id, file, onGraph}}/>
-    <RevisionComparison {...{id, file, scope, corpora, active}} scopes={Object.keys(graph.intra_scopes)}/>
+    <RevisionComparison {...{id, file, scope, corpora, active, scopes}}/>
   </section>;
 }
