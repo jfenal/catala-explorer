@@ -12,7 +12,7 @@
 }
 
 .node[data-kind="input"] {
-  box-shadow: inset 3px 0 var(--pf-t--global--color--brand--default);
+  box-shadow: inset -3px 0 var(--pf-t--global--color--brand--default);
 }
 
 .node[data-kind="input"] .graph-node-role {
@@ -24,10 +24,7 @@
 }
 
 .node[data-kind="output"] {
-  --pf-v6-c-button--m-control--BorderColor: var(--pf-t--global--text--color--regular);
-  --pf-v6-c-button--m-control--BorderWidth: 2px;
-  --pf-v6-c-button--m-control--hover--BorderWidth: 2px;
-  --pf-v6-c-button--m-control--m-clicked--BorderWidth: 2px;
+  box-shadow: inset 3px 0 var(--pf-t--global--text--color--regular);
 }
 
 .node:is([data-kind="input"], [data-kind="output"]) .graph-node-role,

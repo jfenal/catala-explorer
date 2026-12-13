@@ -114,9 +114,10 @@ async function testWorkspace() {
     assert.equal(await sourceAge.getAttribute("aria-description"), "Input");
     assert.equal(await eligible.getAttribute("aria-description"), "Output");
     assert.equal(await outcome.getAttribute("aria-description"), "Output");
-    assert.notEqual(await sourceAge.evaluate(node => getComputedStyle(node).boxShadow), "none");
-    assert.equal(await outcome.evaluate(node =>
-      getComputedStyle(node).getPropertyValue("--pf-v6-c-button--m-control--BorderWidth").trim()), "2px");
+    assert.match(await sourceAge.evaluate(node => getComputedStyle(node).boxShadow),
+      / -3px 0px 0px 0px inset$/, "Inputs have a right-edge accent");
+    assert.match(await outcome.evaluate(node => getComputedStyle(node).boxShadow),
+      /\) 3px 0px 0px 0px inset$/, "Outputs have a left-edge accent");
     await graphPanel.getByRole("button", {name: "Forward →", exact: true}).click();
     assert.ok(await sourceAge.evaluate(node => node.classList.contains("dim")));
     await graphPanel.getByRole("button", {name: "← Backward", exact: true}).click();
