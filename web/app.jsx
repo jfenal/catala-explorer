@@ -171,7 +171,9 @@ function CorpusAnalysis({id, catalog, route, corpora, navigate, onOpen}) {
       : mode === "end" ? <EndToEnd {...{id, file, graph, onGraph}}/>
         : compilerGraph && <DependencyDiagram key={mode} label={mode === "types" ? "Type dependencies" : "Scope dependencies"}
           flow={scopeFlow(compilerGraph, [], mode === "scopes" ? local : [])}/>}
-    {graph && <CompilerExperiments {...{id, file, graph, corpora, onGraph}} scope={route.scope ?? local[0]}/>}
+    {graph && <CompilerExperiments {...{id, file, graph, corpora, onGraph}}
+      scope={local.includes(route.scope) ? route.scope : local[0]}
+      onScope={scope => navigate({...route, file, scope})}/>}
     <CorpusIndex id={id} files={catalog.files ?? []} onGraph={onGraph}/>
   </section>;
 }

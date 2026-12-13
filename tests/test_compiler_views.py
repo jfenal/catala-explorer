@@ -104,6 +104,25 @@ class CompilerViewTests(unittest.TestCase):
             )
             self.assertFalse(refreshed["variables"]["removed_dependencies"])
 
+    def test_french_exception_candidates_exclude_inputs_and_graph_assertion(
+        self,
+    ) -> None:
+        explorer = self.open()
+        file = "impot_revenu/impot_revenu.catala_fr"
+        scope = "TraitementsSalairesDéclarant"
+        signature = explorer.discover("fr", file, scope)
+        candidates = set(signature["rule_variables"])
+        self.assertIn("abattement_pensions_retraites_rentes", candidates)
+        self.assertFalse({"revenus", "année_revenus", "assert"} & candidates)
+        for variable in ("revenus", "assert"):
+            result = explorer.exceptions("fr", file, scope, variable)
+            self.assertEqual(result["trees"], [])
+            self.assertTrue(result["reason"])
+        actual = explorer.exceptions(
+            "fr", file, scope, "abattement_pensions_retraites_rentes"
+        )
+        self.assertTrue(actual["trees"])
+
     def test_api_serves_local_compiler_views_and_restricts_source_paths(self) -> None:
         explorer = self.open(PROJECT / "examples/permit")
         query = {"file": "rules.catala_en", "scope": "PermitReview"}
