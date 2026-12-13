@@ -4,6 +4,7 @@ const {once} = require("node:events");
 const {chromium} = require("playwright");
 const verifyJsonTemplate = require("./json-template.cjs");
 const verifySpaces = require("./spaces-browser.cjs");
+const verifyTypedInputs = require("./typed-inputs.cjs");
 
 async function testWorkspace() {
   const server = spawn(process.env.PYTHON || "python",
@@ -93,6 +94,16 @@ async function testWorkspace() {
     await navigation.getByRole("link", {name: "Structure", exact: true}).click();
     const canvas = page.getByRole("region", {name: "Scope graph", exact: true});
     const graphPanel = canvas.locator("..");
+    const graphOutput = page.getByLabel("Focus graph on output", {exact: true});
+    await graphOutput.selectOption("eligible");
+    await page.waitForURL(/graph-output=eligible/);
+    await canvas.getByRole("button", {name: "age", exact: true}).waitFor();
+    assert.equal(await canvas.getByRole("button", {name: "amount_due", exact: true}).count(), 0);
+    await page.reload();
+    await canvas.getByRole("button", {name: "eligible", exact: true}).waitFor();
+    assert.equal(await graphOutput.inputValue(), "eligible");
+    await graphOutput.selectOption("");
+    await canvas.getByRole("button", {name: "amount_due", exact: true}).waitFor();
     await graphPanel.getByRole("combobox", {name: "Focus node", exact: true}).selectOption({label: "eligible"});
     const eligible = canvas.getByRole("button", {name: "eligible", exact: true});
     const eligibleId = await eligible.getAttribute("data-id");
@@ -237,6 +248,7 @@ async function testWorkspace() {
     }), "The first question is visible and reachable on a 390px mobile viewport");
     assert.deepEqual(errors, []);
     await verifyJsonTemplate(browser, url);
+    await verifyTypedInputs(browser, url);
     await verifySpaces(browser, url);
     console.log("Answer search, dependency-filtered questions, trace explanations, tools, draft recovery and mobile layout passed.");
   } finally {

@@ -16,7 +16,7 @@ import {ReplayExperiments} from "./replay-experiments.jsx";
 import {Facts, Inspector, replayInputs, useReplay} from "./replay.jsx";
 import {Button, Code, Disclosure, Select} from "./ui.jsx";
 import {CorpusBrowse, CorpusHome, WorkspaceLink, useFind} from "./workspace-home.jsx";
-import {changedPath, draftKey, readRoute, stored, store, workspaceUrl} from "./workspace-state.mjs";
+import {changedPath, draftKey, outputPath, readRoute, stored, store, workspaceUrl} from "./workspace-state.mjs";
 
 const desktop = matchMedia("(min-width: 75rem)");
 const wideWorkspace = matchMedia("(min-width: 48rem)");
@@ -293,8 +293,12 @@ function Workspace({id, route, data, navigate, onOpen, results, workflows, space
     navigate({...route, baseline: saved.id});
   };
   const inspection = trial ? {...active, ...trial} : active;
-  const visibleGraph = !structure && tool === "path" && diffOutput
-    ? changedPath(active.demo, inspection.baseline, inspection.current, diffOutput).graph : active.demo;
+  const graphOutput = candidates.find(node => node.title === route.graphOutput);
+  const showingDiff = !structure && tool === "path" && diffOutput;
+  const visibleGraph = showingDiff ? changedPath(active.demo, inspection.baseline, inspection.current, diffOutput).graph
+    : graphOutput ? outputPath(active.demo, graphOutput.id) : active.demo;
+  const selectedNode = visibleGraph.nodes.some(node => node.id === active.selected)
+    ? active.selected : showingDiff ? diffOutput : graphOutput?.id;
   const inputRecords = new Map(active.demo.native ? Object.entries(inputProperties(active.demo.input_schema))
     .map(([field, schema]) => [field, recordSummary(active.demo.input_schema, schema)]) : []);
   const editor = only ? {...active, layout: "hierarchy"} : active;
@@ -303,16 +307,18 @@ function Workspace({id, route, data, navigate, onOpen, results, workflows, space
     <Facts active={editor} {...{control, update, focus, configuredPaths, only}} corpus={id} onInput={focusInput} hidePin/>
   </Disclosure>;
   const canvas = <section key="canvas" id="scope-canvas" tabIndex={-1} aria-label="Scope canvas" className="pf-v6-l-stack pf-m-gutter">
-      {!structure && tool === "path" && diffOutput && <div>
+      {showingDiff ? <div>
         <Button onClick={() => setDiffOutput(null)}>Show full path</Button>
-      </div>}
+      </div> : candidates.length > 0 && <Select compact id="scope-graph-output" label="Focus graph on output"
+        value={graphOutput?.title ?? ""} options={[["", "Show full graph"], ...candidates.map(node => [node.title, node.title])]}
+        onChange={graphOutput => navigate({...route, graphOutput})}/>}
       <Graph graph={structure ? {...visibleGraph, static: true} : visibleGraph}
         label="Scope graph" layoutKey={JSON.stringify([route.corpus, route.file, route.scope])}
         computationSource={{corpus: id, file: active.auto?.file, scope: active.auto?.discovery.scope}}
         inputRecords={inputRecords} onNodeActivate={node => {
           if (!structure && inputRecords.get(node.field)) focusInput(node.field);
         }}
-        selected={active.selected} direction={active.direction} current={structure ? null : inspection.current}
+        selected={selectedNode} direction={active.direction} current={structure ? null : inspection.current}
         baseline={structure ? null : inspection.baseline} {...{summary}}
         onSelect={select} onDirectionChange={direction => update(previous => ({...previous, direction}))} roomy/>
     </section>;
@@ -329,9 +335,13 @@ function Workspace({id, route, data, navigate, onOpen, results, workflows, space
     {!structure && <p role="status">{control.status}</p>}
     {graphFirst ? [canvas, inputEditor] : [inputEditor, canvas]}
     {structure && <ScopeSignature demo={active.demo}/>}
-    {inspector && <Inspector active={structure ? {...active, current: null, baseline: null} : inspection}
+    {inspector && <Inspector active={structure ? {...active, selected: selectedNode, current: null, baseline: null}
+      : {...inspection, selected: selectedNode}}
       summary={summary} missing={control.missing} corpus={id} onSelect={node => {
-        if (!visibleGraph.nodes.some(item => item.id === node)) setDiffOutput(null);
+        if (!visibleGraph.nodes.some(item => item.id === node)) {
+          if (showingDiff) setDiffOutput(null);
+          else navigate({...route, graphOutput: null});
+        }
         select(node);
       }} onInput={structure ? undefined : focusInput} onUpstream={structure ? undefined : () => {
         setInputsOpen(true);

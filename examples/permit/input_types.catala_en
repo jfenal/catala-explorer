@@ -1,0 +1,25 @@
+# Input editor example
+
+This scenario is synthetic and for testing purposes.
+
+```catala
+declaration structure Item:
+  data count content integer
+  data elapsed content duration
+
+declaration enumeration Selection:
+  -- Selected content list of list of Item
+  -- Skipped
+
+declaration structure Criteria:
+  data limit content (integer, boolean)
+
+declaration scope InputTypes:
+  input criteria content Criteria
+  input start_date content date
+  input selection content optional of Selection
+  output accepted condition
+
+scope InputTypes:
+  definition accepted equals true
+```
