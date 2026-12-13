@@ -20,7 +20,10 @@ class ImportTests(unittest.TestCase):
             demo["files"],
             ["input_types.catala_en", "rules.catala_en", "tests/review.catala_en"],
         )
-        self.assertEqual(explorer.outline("local-1")["files"], ["rules.catala_en"])
+        self.assertEqual(
+            explorer.outline("local-1")["files"],
+            ["input_types.catala_en", "rules.catala_en"],
+        )
         baseline = explorer.evaluate("local-1", demo["defaults"])
         edit = explorer.evaluate("local-1", {**demo["defaults"], "age": 17})
         self.assertEqual(baseline["nodes"]["eligible"]["status"], "open")
