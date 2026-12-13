@@ -5,8 +5,8 @@ import {DiagnosticSource} from "./diagnostic-source.jsx";
 import {debug} from "./diagnostics.mjs";
 import {format} from "./evidence.js";
 import {changed, edgeState, statuses, walk} from "./graph.js";
-import {acceptsEmptyList, expectedType, fillEmptyLists, InputEditor, inputProperties, jsonTemplates, missingFields, validate} from "./input-editor.jsx";
-import {ConfiguredFacts, InputTools} from "./input-tools.jsx";
+import {expectedType, fillEmptyLists, InputEditor, inputIssues, inputProperties, jsonTemplates, validate} from "./input-editor.jsx";
+import {ConfiguredFacts, InputTools, ReplayFiles} from "./input-tools.jsx";
 import {Button, Code, Disclosure, identifierLabel, inputGrid, InputType, NativeSelect, Select} from "./ui.jsx";
 
 function fieldValues(fields, values) {
@@ -20,41 +20,56 @@ function sameFacts(a, b) {
     .every(key => Object.hasOwn(b, key) && JSON.stringify(a[key]) === JSON.stringify(b[key]));
 }
 
-function readFacts(demo, values, layout, unchecked = false) {
+function parseFacts(demo, values) {
   const facts = Object.create(null);
+  const problems = [];
+  const report = (path, message, missing = false) => problems.push({path, message, missing});
   for (const field of demo.fields) {
     const raw = values[field.id] ?? "";
+    if (!raw.trim()) {
+      if (field.type !== "json") report(field.id, "Enter a value.", true);
+      continue;
+    }
     if (field.type === "json") {
-      if (!raw.trim()) continue;
       try {
         facts[field.id] = JSON.parse(raw);
       } catch {
-        return null;
+        report(field.id, "Enter valid JSON and replace any template placeholders.");
       }
     } else if (field.type === "integer") {
       const value = Number(raw);
-      if (!raw.trim() || !Number.isInteger(value) || value < field.min || value > field.max) return null;
-      facts[field.id] = value;
+      if (!Number.isInteger(value)) report(field.id, "Enter a whole number.");
+      else if (value < field.min) report(field.id, `Enter a value of at least ${field.min}.`);
+      else if (value > field.max) report(field.id, `Enter a value of at most ${field.max}.`);
+      else facts[field.id] = value;
     } else {
-      if (!raw || field.type === "date" && (field.min && raw < field.min || field.max && raw > field.max)) return null;
-      facts[field.id] = field.type === "boolean" ? raw === "true" : raw;
+      if (field.type === "date" && field.min && raw < field.min) report(field.id, `Enter a date on or after ${field.min}.`);
+      else if (field.type === "date" && field.max && raw > field.max) report(field.id, `Enter a date on or before ${field.max}.`);
+      else if (field.type === "choice" && !field.options.some(option => String(option.value) === raw)) report(field.id, "Choose a value from the list.");
+      else if (field.type === "boolean" && !["true", "false"].includes(raw)) report(field.id, "Choose Yes or No.");
+      else facts[field.id] = field.type === "boolean" ? raw === "true" : raw;
     }
   }
   const schema = demo.input_schema;
-  const inputs = demo.native ? fillEmptyLists(schema, schema, facts) : facts;
+  return {inputs: demo.native ? fillEmptyLists(schema, schema, facts) : facts, problems};
+}
+
+function readFacts(demo, values, layout, unchecked = false) {
+  const {inputs, problems} = parseFacts(demo, values);
+  if (problems.length) return null;
   if (unchecked) return inputs;
   if (demo.fields.some(field => field.required && !Object.hasOwn(inputs, field.id))) return null;
-  return demo.native && layout !== "json" && !validate(schema, schema, inputs) ? null : inputs;
+  return demo.native && layout !== "json" && !validate(demo.input_schema, demo.input_schema, inputs) ? null : inputs;
 }
 
 function replayBlockers(demo, values, inputMode) {
-  const schema = demo.input_schema;
-  const properties = inputProperties(schema);
-  const absent = demo.fields.filter(field => field.required && !values[field.id]?.trim()
-    && !(demo.native && acceptsEmptyList(schema, properties[field.id]))).map(field => field.id);
-  if (!demo.native || inputMode === "json") return absent;
-  const parsed = readFacts(demo, values, "json", true);
-  return parsed ? [...new Set([...absent, ...missingFields(demo.input_schema, demo.input_schema, parsed)])] : absent;
+  const {inputs, problems} = parseFacts(demo, values);
+  const invalid = new Set(problems.map(issue => issue.path));
+  const missing = demo.fields.filter(field => field.required && !Object.hasOwn(inputs, field.id) && !invalid.has(field.id))
+    .map(field => ({path: field.id, message: "Enter a value.", missing: true}));
+  const nested = demo.native && inputMode !== "json" ? inputIssues(demo.input_schema, demo.input_schema, inputs)
+    .filter(issue => !invalid.has(issue.path.split(".", 1)[0]) && !missing.some(item => item.path === issue.path)) : [];
+  return [...problems, ...missing, ...nested].filter(issue => issue.path).sort((a, b) => Number(a.missing) - Number(b.missing));
 }
 
 function baselineKey(route) {
@@ -86,7 +101,7 @@ export function useReplay(active, setActive) {
     if (!demo) return;
     const facts = readFacts(demo, values, inputMode, Boolean(manual));
     if (!facts) {
-      debug("replay.blocked", {route, missing_fields: replayBlockers(demo, values, inputMode)});
+      debug("replay.blocked", {route, blocked_fields: replayBlockers(demo, values, inputMode).map(issue => issue.path)});
       return;
     }
     if (sameFacts(current?.facts, facts)) return;
@@ -115,12 +130,13 @@ export function useReplay(active, setActive) {
     return () => {clearTimeout(timer); controller.abort();};
   }, [demo, initial, inputMode, manual, route, revision, setActive, values]); // A response must never resubmit its own inputs.
 
-  if (!demo) return {status: "Dependency browsing"};
+  if (!demo) return {status: "Dependency browsing", issues: [], missing: []};
   const automatic = readFacts(demo, values, inputMode);
   const draft = demo.native && !automatic ? readFacts(demo, values, inputMode, true) : null;
   const facts = manual ? automatic ?? draft : automatic;
   const pending = Boolean(facts && !sameFacts(current?.facts, facts) && !active.failure);
   const count = current && demo.nodes.filter(node => changed(baseline?.nodes[node.id], current.nodes[node.id])).length;
+  const issues = !automatic && (!manual || active.failure) ? replayBlockers(demo, values, inputMode) : [];
   const status = active.failure ? "Evaluation failed" : !facts ? current || !initial
     ? "Enter a valid value to rerun" : "Enter the required inputs"
     : pending ? initial ? "Running Catala…" : "Evaluating…"
@@ -128,7 +144,7 @@ export function useReplay(active, setActive) {
         : active.pinned ? "Catala replay · matches pinned baseline" : "Catala replay · matches baseline";
   return {
     status, pending, canRunDraft: Boolean(draft), blocked: !facts,
-    missing: !automatic && (!manual || active.failure) ? replayBlockers(demo, values, inputMode) : [],
+    issues, missing: issues.filter(issue => issue.missing).map(issue => issue.path),
     atBaseline: sameFacts(baseline?.facts, facts),
     canPin: !pending && !active.failure && sameFacts(current?.facts, facts)
       && (!active.pinned || !sameFacts(current?.facts, baseline?.facts)),
@@ -145,7 +161,7 @@ function hasTemplateSlots(text) {
   }
 }
 
-function RawField({field, type, value, disabled, onChange, schema, spec}) {
+function RawField({field, type, value, disabled, onChange, schema, spec, problem}) {
   const id = "field-" + field.id;
   const [variant, setVariant] = useState("");
   const textarea = useRef(null);
@@ -164,8 +180,9 @@ function RawField({field, type, value, disabled, onChange, schema, spec}) {
   };
   const props = {
     id, name: field.id, value, disabled, onChange: event => onChange(event.target.value),
+    "aria-invalid": problem ? true : undefined,
     "aria-describedby": [`type-${field.id}`, ...(field.detail ? [`note-${field.id}`] : []),
-      ...(showTemplateHelp ? [`slots-${field.id}`] : [])].join(" "),
+      ...(showTemplateHelp ? [`slots-${field.id}`] : []), ...(problem ? [`error-${field.id}`] : [])].join(" "),
   };
   const choices = field.type === "boolean" ? [{value: "true", label: "Yes"}, {value: "false", label: "No"}]
     : field.type === "choice" ? field.options : null;
@@ -192,13 +209,15 @@ function RawField({field, type, value, disabled, onChange, schema, spec}) {
     </div>}
     {showTemplateHelp && <small id={`slots-${field.id}`}>Replace … with JSON values to run.</small>}
     {field.detail && <small id={"note-" + field.id}>{field.detail}</small>}
+    {problem && <small id={`error-${field.id}`} className="pf-v6-u-text-color-status-danger">{problem}</small>}
   </div>;
 }
 
-export function Facts({active, control, update, focus, onInput, corpus, configuredPaths = [], hidePin = false, only}) {
+export function Facts({active, control, update, focus, onInput, corpus, configuredPaths = [], hidePin = false, only, replayFiles}) {
   const {demo, selected, values, layout, baseline, current, editorRevision} = active;
   const form = useRef(null);
   const fields = useRef(null);
+  const [toolsOpen, setToolsOpen] = useState(Boolean(replayFiles?.replay));
   const properties = inputProperties(demo.input_schema);
   const limited = Boolean(only);
   const write = useCallback((name, raw) => update(previous => ({
@@ -229,10 +248,12 @@ export function Facts({active, control, update, focus, onInput, corpus, configur
     if (focus && (!demo.native || layout === "json")) form.current?.elements.namedItem(focus.name)?.focus();
   }, [focus, demo, layout]);
   const upstream = layout === "bags" && selected ? walk(demo.edges, selected, "backward").nodes : new Set();
+  const payload = readFacts(demo, values, "json", true);
   return <section className="pf-v6-c-card" aria-labelledby="facts-heading">
     <div className="pf-v6-c-card__title pf-v6-l-flex pf-m-justify-content-space-between">
       <div><h2 id="facts-heading" className="pf-v6-c-title pf-m-xl">{only ? "Questions" : demo.native ? "Scope inputs" : "Scenario inputs"}</h2>
         <p>Edits rerun Catala automatically.</p></div>
+      {control.issues.length > 0 && <Button onClick={() => onInput(control.issues[0].path)}>Next input to fix</Button>}
       {demo.preset && <Button disabled={control.pending && !baseline}
         onClick={() => setValues(demo.preset.values, false)}>{demo.preset.label}</Button>}
     </div>
@@ -240,9 +261,10 @@ export function Facts({active, control, update, focus, onInput, corpus, configur
       {!only && demo.native && <Select compact id="input-layout" label="Input layout" value={layout}
           options={[["hierarchy", "Hierarchy"], ["bags", "Bags"], ["json", "JSON"]]}
           onChange={next => update(previous => ({...previous, layout: next}))}/>}
-      <Disclosure title="Input tools">
+      <Disclosure title="Input tools" open={toolsOpen} onToggle={event => setToolsOpen(event.currentTarget.open)}>
         <div className="pf-v6-l-stack pf-m-gutter">
-          <InputTools form={fields} {...{values, layout, onInput}} payload={readFacts(demo, values, "json", true)}/>
+          <InputTools form={fields} {...{values, layout, onInput, payload}}/>
+          {replayFiles && <ReplayFiles {...replayFiles} facts={payload} fields={demo.fields} onApply={facts => setValues(facts, true)}/>}
           {!only && demo.input_schema && <Disclosure title="Input schema and outputs" id="facts-schema">
             <p>Outputs <span id="scenario-outputs">{demo.outputs?.length ? demo.outputs.join(", ") : "None"}</span></p>
             <Code id="facts-schema-text">{JSON.stringify(demo.input_schema, null, 2)}</Code>
@@ -255,12 +277,13 @@ export function Facts({active, control, update, focus, onInput, corpus, configur
         <InputEditor schema={demo.input_schema} layout={layout} upstream={new Set(demo.nodes
           .filter(node => node.field && upstream.has(node.id)).map(node => node.field))}
           read={read} write={(name, value) => write(name, value === undefined ? "" : JSON.stringify(value))}
-          {...{focus, onInput}} revision={editorRevision} replay={current} only={only} missing={control.missing}/>
+          {...{focus, onInput}} revision={editorRevision} replay={current} only={only} issues={control.issues}/>
       </>}
       {(!demo.native || layout === "json") && <form ref={form} id="facts" className={inputGrid} onSubmit={event => event.preventDefault()}>
         {demo.fields.filter(field => !only || only.has(field.id)).map(field => <RawField key={field.id} field={field} disabled={control.pending && !baseline}
           type={expectedType(demo.input_schema, properties[field.id] ?? {type: field.type === "json" ? undefined : field.type})}
           schema={demo.input_schema} spec={properties[field.id]}
+          problem={control.issues.find(issue => !issue.missing && issue.path === field.id)?.message}
           value={values[field.id] ?? ""} onChange={raw => write(field.id, raw)}/>)}
       </form>}
     </div>
@@ -271,16 +294,16 @@ export function Facts({active, control, update, focus, onInput, corpus, configur
         <DiagnosticSource corpus={corpus} message={active.failure.message}/>
       </div>}
       <div aria-live="polite">
-        {control.missing.length > 0 ? <div>
-          <p>Enter the required inputs to run Catala.</p>
+        {control.issues.length > 0 ? <div>
+          <p>{control.issues.some(issue => !issue.missing) ? "Review these inputs before running Catala." : "Enter the required inputs to run Catala."}</p>
           <ul className="pf-v6-c-list">
-            {control.missing.slice(0, 5).map(path => <li key={path} className="pf-v6-u-text-break-word">
-              <Button variant="link" onClick={() => onInput(path)}>{path}</Button>
+            {control.issues.slice(0, 5).map(({path, message}) => <li key={JSON.stringify([path, message])} className="pf-v6-u-text-break-word">
+              <Button variant="link" onClick={() => onInput(path)}>{path}</Button> {message}
             </li>)}
           </ul>
-          {control.missing.length > 5 && <Disclosure title={`${control.missing.length - 5} more required inputs`}>
-            <ul className="pf-v6-c-list">{control.missing.slice(5).map(path => <li key={path}>
-              <Button variant="link" onClick={() => onInput(path)}>{path}</Button>
+          {control.issues.length > 5 && <Disclosure title={`${control.issues.length - 5} more inputs to fix`}>
+            <ul className="pf-v6-c-list">{control.issues.slice(5).map(({path, message}) => <li key={JSON.stringify([path, message])}>
+              <Button variant="link" onClick={() => onInput(path)}>{path}</Button> {message}
             </li>)}</ul>
           </Disclosure>}
         </div> : !active.failure && (control.blocked || control.pending) && <p>{control.status}</p>}

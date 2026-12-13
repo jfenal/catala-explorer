@@ -182,7 +182,7 @@ function saveSnapshot(key, name, facts) {
   return snapshot;
 }
 
-function Workspace({id, route, data, navigate, onOpen, results, workflows, space}) {
+function Workspace({id, route, data, navigate, onOpen, results, workflows, space, replayImport}) {
   const [active, setActive] = useState(() => {
     const {demo, auto, example, request} = data;
     const saved = stored("draft:" + draftKey(route), {});
@@ -220,7 +220,8 @@ function Workspace({id, route, data, navigate, onOpen, results, workflows, space
   const chosen = candidates.filter(node => route.outputs.includes(node.title));
   const outputs = chosen.length ? chosen : candidates.slice(0, 1);
   const output = (trial ? candidates : outputs).find(node => node.id === opened);
-  const only = structure || tool === "inputs" || !outputs.length ? undefined : neededInputs(active.demo, outputs, control.missing);
+  const only = structure || tool === "inputs" || !outputs.length ? undefined
+    : neededInputs(active.demo, outputs, control.issues.map(issue => issue.path));
   const snapshotKey = "snapshots:" + key;
   const initialKey = "initial:" + key;
   const activeCase = route.guided ? "guided" : route.example ?? "";
@@ -304,7 +305,8 @@ function Workspace({id, route, data, navigate, onOpen, results, workflows, space
   const editor = only ? {...active, layout: "hierarchy"} : active;
   const inputEditor = !structure && <Disclosure key="inputs" title="Input editor" open={inputsOpen}
     onToggle={event => setInputsOpen(event.currentTarget.open)}>
-    <Facts active={editor} {...{control, update, focus, configuredPaths, only}} corpus={id} onInput={focusInput} hidePin/>
+    <Facts active={editor} {...{control, update, focus, configuredPaths, only}} corpus={id} onInput={focusInput} hidePin
+      replayFiles={{target: route, ...replayImport}}/>
   </Disclosure>;
   const canvas = <section key="canvas" id="scope-canvas" tabIndex={-1} aria-label="Scope canvas" className="pf-v6-l-stack pf-m-gutter">
       {showingDiff ? <div>
@@ -441,6 +443,7 @@ function ScopeBreadcrumb({title, route, space, spaceRoute, onHome, onBrowse}) {
 
 function App() {
   const [route, navigate] = useLocation();
+  const [replay, setReplay] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => desktop.matches);
   useEffect(() => {
     const resize = () => setSidebarOpen(desktop.matches);
@@ -517,6 +520,12 @@ function App() {
       main.current?.focus();
     }
   };
+  const openScope = target => {
+    if (!Object.hasOwn(corpora, target.corpus)) return false;
+    navigate({...target, tab: "run", tools: "inputs"});
+    main.current?.scrollTo(0, 0);
+    return true;
+  };
   return <div className="pf-v6-c-page">
     <div className="pf-v6-c-skip-to-content"><a className="pf-v6-c-button pf-m-primary" href="#main-content">Skip to content</a></div>
     <Masthead {...{id, corpora, onHome, sidebarOpen, sidebarToggle}}
@@ -541,6 +550,7 @@ function App() {
               : opened.error ? <div role="alert"><p>Scope unavailable</p><Code>{opened.error.message}</Code></div>
                 : !opened.data ? <p role="status">Reading the scope from Catala…</p>
                   : <Workspace key={scopeKey} {...{id, navigate, onOpen, workflows}} route={resolved}
+                    replayImport={{replay, setReplay, openScope}}
                     data={opened.data} results={index.data} space={activeSpace}/>}
           </div> : <p role="status">{error?.message ?? (corpora ? "No Catala corpora found." : "Loading corpora…")}</p>}
         </section>

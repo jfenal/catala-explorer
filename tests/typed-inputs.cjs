@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 module.exports = async function verifyTypedInputs(browser, url) {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}});
   page.setDefaultTimeout(12000);
+  let receiving;
   try {
     const target = new URL("/?", url);
     target.search = new URLSearchParams({
@@ -36,6 +37,11 @@ module.exports = async function verifyTypedInputs(browser, url) {
     await rows.getByRole("button", {name: "Remove row 1", exact: true}).click();
     assert.equal(await field("selection.Present.Selected.0.0.count").inputValue(), "");
     await field("selection.Present.Selected.0.0.count").fill("3");
+    const days = field("selection.Present.Selected.0.0.elapsed.days");
+    await days.fill("not a number");
+    assert.equal(await days.getAttribute("aria-invalid"), "true");
+    await page.getByRole("button", {name: "Next input to fix", exact: true}).click();
+    assert.ok(await days.evaluate(input => document.activeElement === input));
     const completed = page.waitForResponse(response => {
       const location = new URL(response.url());
       const request = response.request();
@@ -43,13 +49,76 @@ module.exports = async function verifyTypedInputs(browser, url) {
         && request.method() === "POST" && response.status() === 200
         && request.postDataJSON().selection?.Present?.Selected?.[0]?.[0]?.elapsed?.days === 8;
     });
-    await field("selection.Present.Selected.0.0.elapsed.days").fill("8");
+    await days.fill("8");
     const result = await (await completed).json();
     assert.deepEqual(result.facts.criteria, {limit: ["9007199254740993", true]});
     assert.deepEqual(result.facts.start_date, {year: 2026, month: 12, day: 13});
     assert.deepEqual(result.facts.selection, {Present: {Selected: [[{count: "3", elapsed: {days: 8}}]]}});
     assert.equal(result.calls.outputs.accepted, true);
+
+    await lists.locator("summary").getByText("Paste spreadsheet rows", {exact: true}).click();
+    await lists.getByLabel("Spreadsheet cells (tab-separated or CSV)", {exact: true})
+      .fill('Elapsed\tCount\n{"days":9}\t4\n{"days":10}\t5');
+    await lists.getByRole("button", {name: "Preview paste", exact: true}).click();
+    assert.equal(await lists.getByLabel("Count", {exact: true}).inputValue(), "count");
+    assert.equal(await rows.locator("tbody tr").count(), 1);
+    await lists.getByRole("button", {name: "Append 2 rows", exact: true}).click();
+    assert.equal(await field("selection.Present.Selected.0.2.count").inputValue(), "5");
+    const filteredDays = field("selection.Present.Selected.0.2.elapsed.days");
+    await filteredDays.fill("bad");
+    await lists.getByLabel("Filter rows", {exact: true}).fill('"count":"3"');
+    assert.equal(await rows.locator("tbody tr").count(), 1);
+    await page.getByRole("button", {name: "Next input to fix", exact: true}).click();
+    assert.ok(await filteredDays.evaluate(input => document.activeElement === input));
+    await lists.getByRole("button", {name: "Undo paste", exact: true}).click();
+    assert.equal(await rows.locator("tbody tr").count(), 1);
+    await rows.getByRole("button", {name: "Remove row 1", exact: true}).click();
+    assert.equal(await rows.locator("tbody tr").count(), 0);
+    await lists.getByRole("button", {name: "Undo removal", exact: true}).click();
+    assert.equal(await days.inputValue(), "8");
+
+    await page.locator("summary").getByText("Input tools", {exact: true}).click();
+    const ready = page.waitForEvent("download");
+    await page.getByRole("button", {name: "Export replay file", exact: true}).click();
+    const download = await ready;
+    assert.equal(download.suggestedFilename(), "InputTypes.replay.json");
+    const chunks = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+    const file = Buffer.concat(chunks);
+    const exported = JSON.parse(file);
+    assert.equal(exported.target.scope, "InputTypes");
+    assert.deepEqual(exported.facts, result.facts);
+
+    const otherScope = new URL(target);
+    otherScope.searchParams.set("file", "rules.catala_en");
+    otherScope.searchParams.set("scope", "PermitReview");
+    receiving = await browser.newPage({viewport: {width: 1440, height: 900}});
+    receiving.setDefaultTimeout(12000);
+    await receiving.goto(otherScope.toString());
+    await receiving.locator("summary").getByText("Input tools", {exact: true}).click();
+    const importFile = receiving.getByLabel("Import replay file", {exact: true});
+    await importFile.setInputFiles({name: "broken.replay.json", mimeType: "application/json", buffer: Buffer.from("{")});
+    await receiving.getByText("The replay file contains invalid JSON.", {exact: true}).waitFor();
+    await importFile.setInputFiles({name: download.suggestedFilename(), mimeType: "application/json", buffer: file});
+    await receiving.getByRole("button", {name: "Open replay scope", exact: true}).click();
+    await receiving.waitForURL(/scope=InputTypes/);
+    const importedLimit = receiving.getByLabel("criteria.limit.0", {exact: true});
+    assert.equal(await importedLimit.inputValue(), "");
+    const rerun = receiving.waitForResponse(response => {
+      const location = new URL(response.url());
+      return location.pathname === "/api/scope/permit" && location.searchParams.get("scope") === "InputTypes"
+        && response.request().method() === "POST" && response.status() === 200;
+    });
+    await receiving.getByRole("button", {name: "Replace current inputs", exact: true}).click();
+    await receiving.getByText("Replay inputs loaded.", {exact: true}).waitFor();
+    assert.equal(await importedLimit.inputValue(), "9007199254740993");
+    assert.equal(await receiving.getByLabel("selection.Present.Selected.0.0.elapsed.days", {exact: true}).inputValue(), "8");
+    const reproduced = await (await rerun).json();
+    assert.deepEqual(reproduced.facts, result.facts);
+    assert.equal(reproduced.calls.outputs.accepted, result.calls.outputs.accepted);
+    assert.ok(!receiving.url().includes("9007199254740993"));
   } finally {
+    await receiving?.close();
     await page.close();
   }
 };

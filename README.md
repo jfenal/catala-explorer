@@ -24,6 +24,15 @@ Open a record to browse its fields or select **Missing for this run** to jump
 to a field that needs a value. The input form follows the Catala schema through
 records, option and variant payloads, tuples, and lists. In a list of records,
 use **Add row** and **Remove**. In other lists, use **Add item** and **Remove item**.
+Use **Next input to fix** to jump to the first invalid or missing value.
+In a record table, **Paste spreadsheet rows** accepts tab-separated values
+or CSV. Preview the column mapping before appending, and use **Undo paste**
+or **Undo removal** to reverse the latest table operation.
+
+Open **Input tools** to export or import a replay file. The file contains the
+current inputs and identifies their corpus, source file, and scope. On import,
+Explorer shows the scope before you replace its inputs. Keep the replay file
+with a shareable scope link when you need someone else to reproduce a run.
 
 | Built-in example | Try this |
 | --- | --- |
