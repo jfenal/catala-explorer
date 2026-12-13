@@ -38,6 +38,7 @@ const staticFiles = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/app.js", [bundle.contents, "text/javascript; charset=utf-8"]],
   ["/graph.css", ["graph.css", "text/css; charset=utf-8"]],
+  ["/input-editor.css", ["input-editor.css", "text/css; charset=utf-8"]],
   ...["patternfly.min.css", "patternfly-addons.css"].map(name => [
     `/patternfly/${name}`, [`../node_modules/@patternfly/patternfly/${name}`, "text/css; charset=utf-8"],
   ]),

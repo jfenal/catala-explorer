@@ -64,6 +64,8 @@ For a curated view, add a `catala-explorer.json` manifest at the corpus root. [T
 
 Use trusted local corpora. Imported scenarios with external modules use the corpus’s compiled `_build` artifacts. Optional scenario examples can use authored labels and connections. Catala supplies the dependency graphs, inferred workflow levels, and live scope signatures. Trace order records a concrete run.
 
+In **Hierarchy** and **Bags**, a record input starts collapsed with its type and field count. Expand it to browse the schema, search for a field, or open **Edit fields**. Clicking a record node in **Run** opens its input outline. If a field belongs to an optional record that is absent, its search result takes you to the variant selector.
+
 In the **JSON** input layout, empty fields preview a template generated from their Catala schema. Choose **Insert template** to edit it and replace each `…` with a JSON value. You can also remove fields you intend to omit where the schema allows it.
 
 ## Review the visualization prototypes

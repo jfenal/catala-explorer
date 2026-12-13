@@ -1,0 +1,5 @@
+.record-outline {
+  max-block-size: 15rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
