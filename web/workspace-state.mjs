@@ -32,6 +32,7 @@ export function readRoute(search) {
     tab: structure ? "structure" : "run",
     baseline: params.get("baseline"),
     outputs: params.getAll("output"),
+    graphOutput: params.get("graph-output"),
     tools: calls ? "calls" : ["inputs", "path", "trace", "calls", "compare", "experiments"].find(tool => tool === legacyTools),
   };
 }
@@ -44,7 +45,7 @@ export function workspaceUrl(route) {
       : route.guided || route.file && route.scope ? "scope" : null,
     file: route.file, scope: route.scope, case: route.example, space: route.space, stage: route.stage,
     kind: route.guided ? "guided" : null, tab: route.tab, graph: route.graph, filter: route.filter,
-    baseline: route.baseline, tools: route.tools,
+    baseline: route.baseline, tools: route.tools, "graph-output": route.graphOutput,
   })) if (value) params.set(key, value);
   for (const output of new Set(route.outputs ?? [])) params.append("output", output);
   return params.size ? "/?" + params : "/";
@@ -68,6 +69,12 @@ export function store(key, value) {
   } catch {
     // State remains usable in memory if tab storage is unavailable or full.
   }
+}
+
+export function outputPath(demo, output) {
+  const {nodes} = walk(demo.edges, output, "backward");
+  return {...demo, nodes: demo.nodes.filter(node => nodes.has(node.id)),
+    edges: demo.edges.filter(edge => nodes.has(edge.source) && nodes.has(edge.target))};
 }
 
 export function changedPath(demo, baseline, current, output) {

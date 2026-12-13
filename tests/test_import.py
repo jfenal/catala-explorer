@@ -16,7 +16,10 @@ class ImportTests(unittest.TestCase):
     def test_manifest_supports_live_replay_without_python_adapter(self) -> None:
         explorer = self.open(PROJECT / "examples/permit")
         demo = explorer.demo("local-1")
-        self.assertEqual(demo["files"], ["rules.catala_en", "tests/review.catala_en"])
+        self.assertEqual(
+            demo["files"],
+            ["input_types.catala_en", "rules.catala_en", "tests/review.catala_en"],
+        )
         self.assertEqual(explorer.outline("local-1")["files"], ["rules.catala_en"])
         baseline = explorer.evaluate("local-1", demo["defaults"])
         edit = explorer.evaluate("local-1", {**demo["defaults"], "age": 17})

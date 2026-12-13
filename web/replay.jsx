@@ -52,9 +52,9 @@ function replayBlockers(demo, values, inputMode) {
   const properties = inputProperties(schema);
   const absent = demo.fields.filter(field => field.required && !values[field.id]?.trim()
     && !(demo.native && acceptsEmptyList(schema, properties[field.id]))).map(field => field.id);
-  if (absent.length || !demo.native || inputMode === "json") return absent;
-  const parsed = readFacts(demo, values, "json");
-  return parsed ? missingFields(demo.input_schema, demo.input_schema, parsed) : [];
+  if (!demo.native || inputMode === "json") return absent;
+  const parsed = readFacts(demo, values, "json", true);
+  return parsed ? [...new Set([...absent, ...missingFields(demo.input_schema, demo.input_schema, parsed)])] : absent;
 }
 
 function baselineKey(route) {
@@ -255,7 +255,7 @@ export function Facts({active, control, update, focus, onInput, corpus, configur
         <InputEditor schema={demo.input_schema} layout={layout} upstream={new Set(demo.nodes
           .filter(node => node.field && upstream.has(node.id)).map(node => node.field))}
           read={read} write={(name, value) => write(name, value === undefined ? "" : JSON.stringify(value))}
-          {...{focus, onInput}} revision={editorRevision} replay={current} only={only}/>
+          {...{focus, onInput}} revision={editorRevision} replay={current} only={only} missing={control.missing}/>
       </>}
       {(!demo.native || layout === "json") && <form ref={form} id="facts" className={inputGrid} onSubmit={event => event.preventDefault()}>
         {demo.fields.filter(field => !only || only.has(field.id)).map(field => <RawField key={field.id} field={field} disabled={control.pending && !baseline}

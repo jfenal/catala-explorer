@@ -18,7 +18,12 @@ Use **Find** (Ctrl+K or Cmd+K) to search for what you want to calculate. Each re
 
 The live answer stays above the questions. The questions follow the selected output's compiler dependency slice, plus any other facts Catala still needs to run the scope. Open **Explain** to see recorded values along the possible dependency path and inspect source rules. Branches with observed changes expand by default.
 
-Use **Structure** and **Run** in the sidebar to switch between the scope signature and replay while keeping the same graph. Drag nodes with the mouse, or turn on **Arrange** for touch and arrow-key movement. Use **Workflow** for configured stages and **Corpus tools** for graphs across scopes or files. In Run, **More tools** opens the full input form, observed execution, raw trace, comparisons, and experiments. **Add another output** widens the question set within the same scope. The URL keeps the selected mode, outputs, case, tool, and workflow stage. Draft inputs and named baselines stay in the current browser tab.
+Use **Structure** and **Run** in the sidebar to switch between the scope signature and replay while keeping the same graph. With **Focus graph on output**, show the dependencies that contribute to an output or return to **Show full graph**. Drag nodes with the mouse, or turn on **Arrange** for touch and arrow-key movement. Use **Workflow** for configured stages and **Corpus tools** for graphs across scopes or files. In Run, **More tools** opens the full input form, observed execution, raw trace, comparisons, and experiments. **Add another output** widens the question set within the same scope. The URL keeps the selected mode, outputs, graph focus, case, tool, and workflow stage. Draft inputs and named baselines stay in the current browser tab.
+
+Open a record to browse its fields or select **Missing for this run** to jump
+to a field that needs a value. The input form follows the Catala schema through
+records, option and variant payloads, tuples, and lists. In a list of records,
+use **Add row** and **Remove**. In other lists, use **Add item** and **Remove item**.
 
 | Built-in example | Try this |
 | --- | --- |

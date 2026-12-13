@@ -47,6 +47,27 @@ function numericString(schema) {
     && types.every(type => ["string", "number", "integer"].includes(type));
 }
 
+function dateString(schema) {
+  return schema.type === "string" && (schema.format === "date" || schema.description?.includes("YYYY-MM-DD"));
+}
+
+function tupleItems(schema) {
+  return Array.isArray(schema.items) ? schema.items : schema.prefixItems;
+}
+
+function valueType(value) {
+  if (Array.isArray(value)) return "array";
+  if (value === null) return "null";
+  return typeof value;
+}
+
+function matchingBranch(root, branches, value) {
+  return branches.findIndex(branch => {
+    const type = resolve(root, branch).type;
+    return type === valueType(value) || (type === "integer" && valueType(value) === "number");
+  });
+}
+
 export function inputProperties(schema) {
   return resolve(schema, schema).properties ?? {};
 }
@@ -87,6 +108,8 @@ function renderTemplate(root, spec, depth = 0, ancestors = new Set()) {
     return templateBlock("{", "}", Object.entries(shape.properties).filter(([key]) => required.has(key))
       .map(([key, child]) => JSON.stringify(key) + ": " + renderTemplate(root, child, depth + 1, seen)), depth);
   }
+  const tuple = tupleItems(shape);
+  if (tuple) return templateBlock("[", "]", tuple.map(item => renderTemplate(root, item, depth + 1, seen)), depth);
   if (shape.type === "array" && shape.items) {
     const count = shape.maxItems === 0 ? 0 : Math.min(8, Math.max(1, shape.minItems ?? 0));
     return templateBlock("[", "]", Array.from({length: count}, () => renderTemplate(root, shape.items, depth + 1, seen)), depth);
@@ -121,6 +144,8 @@ export function expectedType(root, spec) {
   }
   const optional = optionalCases(shape);
   if (optional) return `Optional ${expectedType(root, optional.payload.payload)}`;
+  const tuple = tupleItems(shape);
+  if (tuple) return `Tuple (${tuple.map(item => expectedType(root, item)).join(", ")})`;
   if (shape.type === "array") return `List of ${expectedType(root, shape.items)}`;
   if (shape.enum) return "Choice";
   if (cases(shape).length) return "Variant";
@@ -145,13 +170,17 @@ export function validate(root, spec, value) {
       && Object.entries(value).every(([key, child]) => !Object.hasOwn(schema.properties ?? {}, key)
         ? schema.additionalProperties !== false : validate(root, schema.properties[key], child));
   }
+  const tuple = tupleItems(schema);
+  if (tuple) return Array.isArray(value) && value.length === tuple.length
+    && tuple.every((item, index) => validate(root, item, value[index]));
   if (schema.type === "array") return Array.isArray(value)
     && value.length >= (schema.minItems ?? 0) && value.length <= (schema.maxItems ?? Infinity)
-    && value.every(item => validate(root, schema.items, item));
+    && Array.from(value).every(item => validate(root, schema.items, item));
   if (schema.type === "integer" && !Number.isSafeInteger(value)) return false;
   if (schema.type === "integer" || schema.type === "number") {
     return Number.isFinite(value) && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
   }
+  if (dateString(schema)) return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
   return !schema.type || (schema.type === "null" ? value === null : typeof value === schema.type);
 }
 
@@ -175,7 +204,8 @@ export function fillEmptyLists(root, spec, value) {
     return filled;
   }
   if (shape.type === "array" && Array.isArray(value)) {
-    return value.map(item => fillEmptyLists(root, shape.items, item));
+    const tuple = tupleItems(shape);
+    return value.map((item, index) => fillEmptyLists(root, tuple ? tuple[index] : shape.items, item));
   }
   if (shape.oneOf) {
     const optional = optionalCases(shape);
@@ -183,12 +213,14 @@ export function fillEmptyLists(root, spec, value) {
       .find(choice => choice.payload && value && Object.hasOwn(value, choice.tag));
     if (variant) return {...value, [variant.tag]: fillEmptyLists(root, variant.payload, value[variant.tag])};
     if (optional) return fillEmptyLists(root, optional.payload.payload, value);
+    const index = matchingBranch(root, shape.oneOf, value);
+    if (index >= 0) return fillEmptyLists(root, shape.oneOf[index], value);
   }
   return value;
 }
 
 export function missingFields(root, spec, value, path = []) {
-  if (value === undefined) return [path.join(".")];
+  if (value === undefined || value === null && !validate(root, spec, value)) return [path.join(".")];
   const schema = resolve(root, spec);
   if (schema.type === "object" && value && typeof value === "object" && !Array.isArray(value)) {
     const properties = schema.properties ?? {};
@@ -197,7 +229,9 @@ export function missingFields(root, spec, value, path = []) {
       ? missingFields(root, properties[name], value[name], [...path, name]) : []);
   }
   if (schema.type === "array" && Array.isArray(value)) {
-    return value.flatMap((item, index) => missingFields(root, schema.items, item, [...path, index]));
+    const tuple = tupleItems(schema);
+    const items = tuple ?? Array.from(value, () => schema.items);
+    return items.flatMap((item, index) => missingFields(root, item, value[index], [...path, index]));
   }
   if (schema.oneOf && !validate(root, spec, value)) {
     const optional = optionalCases(schema);
@@ -205,6 +239,8 @@ export function missingFields(root, spec, value, path = []) {
       .find(choice => choice.payload && value && Object.hasOwn(value, choice.tag));
     if (variant) return missingFields(root, variant.payload, value[variant.tag], [...path, variant.tag]);
     if (optional) return missingFields(root, optional.payload.payload, value, path);
+    const index = matchingBranch(root, schema.oneOf, value);
+    if (index >= 0) return missingFields(root, schema.oneOf[index], value, path);
   }
   return [];
 }
@@ -240,6 +276,8 @@ function seed(root, spec) {
   const schema = resolve(root, spec);
   if (Object.hasOwn(schema, "default")) return structuredClone(schema.default);
   if (schema.type === "object") return {};
+  const tuple = tupleItems(schema);
+  if (tuple) return tuple.map(item => seed(root, item));
   if (schema.type === "array") return [];
   return null;
 }
@@ -308,13 +346,17 @@ function searchRecord(schema, properties, path, query, ancestors, matches) {
   }
 }
 
-function RecordOutline({schema, name, path, properties, onInput}) {
+function RecordOutline({schema, name, path, properties, onInput, missing}) {
   const [filter, setFilter] = useState("");
+  const [missingOnly, setMissingOnly] = useState(false);
   const outline = useRef(null);
+  const checkbox = useId();
   const query = searchText(filter);
   const ancestors = new Set([properties]);
   const matches = [];
   if (query) searchRecord(schema, properties, path, query, ancestors, matches);
+  const outstanding = missing.filter(target => target === name || target.startsWith(name + "."));
+  const results = missingOnly ? outstanding.filter(target => searchText(target).includes(query)).map(target => ({target})) : matches;
   return <div className="pf-v6-l-stack pf-m-gutter">
     <span className="pf-v6-c-form-control">
       <input type="search" aria-label={`Find fields in ${name}`} placeholder="Find fields"
@@ -323,13 +365,18 @@ function RecordOutline({schema, name, path, properties, onInput}) {
           setFilter(event.target.value);
         }}/>
     </span>
+    <div className="pf-v6-c-check">
+      <input id={checkbox} type="checkbox" className="pf-v6-c-check__input" checked={missingOnly}
+        onChange={event => {outline.current.scrollTop = 0; setMissingOnly(event.target.checked);}}/>
+      <label htmlFor={checkbox} className="pf-v6-c-check__label">Missing for this run ({outstanding.length})</label>
+    </div>
     <div ref={outline} className="record-outline" role="region" aria-label={`${name} field structure`}>
-      {!query ? <RecordRows {...{schema, properties, path, ancestors, onInput}}/>
-        : matches.length ? <ul className="pf-v6-c-list pf-m-plain">
-          {matches.map(({target, type}) => <li key={target}>
-            <Button variant="link" onClick={() => onInput(target)}>{target}</Button> <InputType type={type}/>
+      {!query && !missingOnly ? <RecordRows {...{schema, properties, path, ancestors, onInput}}/>
+        : results.length ? <ul className="pf-v6-c-list pf-m-plain">
+          {results.map(({target, type}) => <li key={target}>
+            <Button variant="link" onClick={() => onInput(target)}>{target}</Button> {type && <InputType type={type}/>}
           </li>)}
-        </ul> : <p>No matching fields.</p>}
+        </ul> : <p>{missingOnly ? "No matching missing fields." : "No matching fields."}</p>}
     </div>
   </div>;
 }
@@ -338,7 +385,8 @@ function RecordInput({name, spec, path, record, editor, children}) {
   const type = [record.name, outlineType(editor.schema, spec, record)].filter(Boolean).join(" · ");
   return <Branch label={name} type={type} inputName={name} inputPath={path.join(".")} initiallyOpen={false}>
     <div className="pf-v6-l-stack pf-m-gutter">
-      <RecordOutline schema={editor.schema} {...{name, path}} properties={record.properties} onInput={editor.onInput}/>
+      <RecordOutline schema={editor.schema} {...{name, path}} properties={record.properties}
+        onInput={editor.onInput} missing={editor.missing}/>
       <Disclosure title="Edit fields">{children}</Disclosure>
     </div>
   </Branch>;
@@ -356,14 +404,14 @@ function Members({groups, path, recordPath, required, editor}) {
   </div>;
 }
 
-function Field({name, spec, path, recordPath, required, editor, inTable}) {
+function Field({name, spec, path, recordPath, required, editor, inTable, alternate}) {
   const {schema, read, write} = editor;
   const shape = resolve(schema, spec);
   const inputPath = path.join(".");
   const recordAlias = recordPath && recordPath.join(".") !== inputPath ? recordPath.join(".") : undefined;
   const type = expectedType(schema, spec);
   const typeId = useId();
-  const inputName = path.length === 1 && !recordPath ? name : undefined;
+  const inputName = path.length === 1 && !recordPath && !alternate ? name : undefined;
   const stored = path.slice(1).reduce((parent, child) => parent && Object.hasOwn(parent, child)
     ? parent[child] : undefined, read(path[0]));
   const put = next => write(path[0], updateAt(read(path[0]), path.slice(1), next));
@@ -395,10 +443,22 @@ function Field({name, spec, path, recordPath, required, editor, inTable}) {
     const fields = <>
       <Members groups={groupSiblings(Object.entries(shape.properties))} {...{path, recordPath}}
         required={shape.required ?? []} editor={editor}/>
+      {!shape.required?.length && stored === undefined && <Button onClick={() => put({})}>Use empty record</Button>}
       {!required && <Button onClick={() => put(undefined)}>Omit record</Button>}
     </>;
     return record ? <RecordInput {...{name, spec, path, record, editor}}>{fields}</RecordInput>
       : <Branch label={name} {...{type, inputName, inputPath, recordAlias}}>{fields}</Branch>;
+  }
+  const tuple = tupleItems(shape);
+  if (tuple) {
+    return <Branch label={name} {...{type, inputName, inputPath, recordAlias}}>
+      <div className={inputGrid}>
+        {tuple.map((item, index) => <Field key={index} name={String(index + 1)} spec={item}
+          path={[...path, index]} required editor={editor}/>)}
+      </div>
+      {!tuple.length && stored === undefined && <Button onClick={() => put([])}>Use empty tuple</Button>}
+      {!required && stored !== undefined && <Button onClick={() => put(undefined)}>Omit tuple</Button>}
+    </Branch>;
   }
   if (shape.type === "array" && shape.items) {
     return <Branch label={name} {...{type, inputName, inputPath, recordAlias}}>
@@ -406,14 +466,40 @@ function Field({name, spec, path, recordPath, required, editor, inTable}) {
         editor={editor} stored={stored} put={put}/>
     </Branch>;
   }
+  if (shape.oneOf && !numericString(shape)) {
+    return <UnionEditor {...{name, type, typeId, inputName, inputPath, recordAlias, stored, put, path, recordPath, required, editor}}
+      branches={shape.oneOf}/>;
+  }
   return <Leaf name={name} {...{type, typeId, shape, inputName, inputPath, recordAlias, required}}
     inTable={inTable} stored={stored} put={put}/>;
 }
 
+function UnionEditor({name, type, typeId, inputName, inputPath, recordAlias, stored, put, path, recordPath, required, editor, branches}) {
+  const [selected, setSelected] = useState(null);
+  const index = matchingBranch(editor.schema, branches, stored);
+  const dateIndex = branches.findIndex(dateString);
+  const active = selected ?? (index >= 0 ? index : dateIndex);
+  return <div data-input-name={inputName} data-input-path={inputPath} data-record-path={recordAlias}
+    className={`pf-v6-l-stack ${fullRow}`}>
+    <div><strong>{identifierLabel(name)}</strong><InputType id={typeId} type={type}/></div>
+    <NativeSelect compact aria-label={`Value format for ${inputPath}`} aria-describedby={typeId}
+      value={active >= 0 ? String(active) : ""} onChange={event => {
+        const next = event.target.value === "" ? -1 : Number(event.target.value);
+        setSelected(next);
+        put(next >= 0 ? seed(editor.schema, branches[next]) : undefined);
+      }}>
+      <option value="">{required ? "Choose a format" : "Omit"}</option>
+      {branches.map((branch, branchIndex) => <option key={branchIndex} value={branchIndex}>
+        {dateString(branch) ? "Calendar date" : expectedType(editor.schema, branch)}
+      </option>)}
+    </NativeSelect>
+    {active >= 0 && <Field key={active} spec={branches[active]} alternate {...{name, path, recordPath, required, editor}}/>}
+  </div>;
+}
+
 function Leaf({name, type, typeId, shape, inputName, inputPath, recordAlias, required, inTable, stored, put}) {
   const exact = numericString(shape);
-  const date = shape.format === "date" || shape.oneOf?.some(option => option.type === "string"
-    && (option.format === "date" || option.description?.includes("YYYY-MM-DD")));
+  const date = dateString(shape);
   const enumValues = shape.enum?.every(item => typeof item === "string") ? shape.enum : null;
   const boolean = shape.type === "boolean";
   const number = shape.type === "integer" || shape.type === "number";
@@ -451,7 +537,10 @@ function Leaf({name, type, typeId, shape, inputName, inputPath, recordAlias, req
     <span className="pf-v6-u-text-break-word">
       {!inTable && identifierLabel(name)}<InputType id={typeId} type={type} hidden={inTable}/>
     </span>
-    {boolean || enumValues
+    {shape.type === "null" ? <NativeSelect compact {...props}>
+      <option value="">{required ? "Choose a value" : "Omit"}</option>
+      <option value="null">Null</option>
+    </NativeSelect> : boolean || enumValues
       ? <Choices compact choices={boolean ? ["true", "false"] : enumValues} placeholder={required ? "Choose a value" : "Omit"} {...props}/>
       : !inTable && (date || number || exact) ? <CompactControl>{control}</CompactControl> : control}
   </label>;
@@ -541,11 +630,11 @@ function ListEditor({item, path, required, allowsEmpty, editor, stored, put}) {
   </div>;
 }
 
-export function InputEditor({schema, layout, upstream, read, write, focus, onInput, revision, replay, only}) {
+export function InputEditor({schema, layout, upstream, read, write, focus, onInput, revision, replay, only, missing = []}) {
   const container = useRef(null);
   const root = resolve(schema, schema);
   const entries = Object.entries(root.properties ?? {}).filter(([name]) => !only || only.has(name));
-  const editor = {schema, read, write, replay, onInput};
+  const editor = {schema, read, write, replay, onInput, missing};
   const bags = [
     ["Upstream inputs", entries.filter(([name]) => upstream.has(name))],
     ["Other inputs", entries.filter(([name]) => !upstream.has(name))],
@@ -566,7 +655,9 @@ export function InputEditor({schema, layout, upstream, read, write, focus, onInp
     for (let ancestor = target?.parentElement?.closest("details"); ancestor; ancestor = ancestor.parentElement.closest("details")) {
       ancestor.open = true;
     }
-    target?.querySelector("summary, input, select, textarea")?.focus();
+    const control = target?.querySelector("summary, input, select, textarea");
+    control?.scrollIntoView({block: "center", inline: "nearest"});
+    control?.focus({preventScroll: true});
   }, [focus, layout]);
   if (layout === "json") return null;
   return <div ref={container} id="structured-inputs">
