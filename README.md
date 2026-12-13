@@ -36,7 +36,7 @@ uv run --locked python -m explorer.server --port 8766
 node web/server.mjs 8765 8766
 ```
 
-**Browse corpus** opens **Files** from the masthead. Expand a file to discover its scopes. When there is workflow metadata, **Spaces** shows the ordered stages of each workflow and links to their graphs and simulations.
+In the sidebar, **Corpus files** opens the source browser. Expand a file to discover its scopes. When there is workflow metadata, **Workflow** shows the ordered stages of each workflow and links to their graphs and simulations. Choose **Find a scope** or press **Ctrl+K** (**Cmd+K** on macOS) to focus search.
 
 ## Point it at another corpus
 
@@ -81,7 +81,7 @@ Load a [corpus pack](docs/corpus-packs.md) to add workflow spaces and replay exa
 ./scripts/start.sh --pack examples/permit/pack.json
 ```
 
-Open **Browse corpus**, choose **Spaces**, and select **Permit application** to follow two Catala stages. **Independent review** shares the first scope. The URL records the selected space when you open either stage. Pick **Adult applicant** from the search page to replay the same inputs.
+Choose **Workflow** in the sidebar and select **Permit application** to follow two Catala stages. **Independent review** shares the first scope. The URL records the selected space when you open either stage. Pick **Adult applicant** from the search page to replay the same inputs.
 
 Use `explorer.case_export` to capture replay facts from calls made in Catala test scopes. Repeat `--test` to choose particular tests.
 

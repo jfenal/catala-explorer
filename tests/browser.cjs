@@ -32,10 +32,13 @@ async function testWorkspace() {
     };
     await assertDesktopWidth(true);
     const sidebarToggle = page.getByRole("button", {name: "Toggle navigation", exact: true});
+    const masthead = page.getByRole("banner");
+    assert.equal(await masthead.getByRole("button", {name: /^(Browse corpus|Find)$/}).count(), 0);
     await sidebarToggle.click();
     await assertDesktopWidth(false);
     await sidebarToggle.click();
-    await page.getByRole("button", {name: "Browse corpus", exact: true}).click();
+    const navigation = page.getByRole("navigation", {name: "Explorer views", exact: true});
+    await navigation.getByRole("link", {name: "Corpus files", exact: true}).click();
     const browserView = page.getByRole("region", {name: "Browse corpus", exact: true});
     await browserView.locator("summary").getByText("rules.catala_en", {exact: true}).click();
     await browserView.getByRole("button", {name: "PermitReview", exact: true}).click();
@@ -44,8 +47,14 @@ async function testWorkspace() {
     await browserView.getByRole("button", {name: "PermitReview", exact: true}).waitFor();
     assert.equal(await browserView.getByRole("searchbox").count(), 0);
 
-    await page.getByRole("button", {name: "Find", exact: true}).click();
+    const find = navigation.getByRole("link", {name: "Find a scope", exact: true});
+    await find.click();
     const search = page.getByRole("searchbox", {name: "Find an output"});
+    await page.waitForFunction(() => document.activeElement?.id === "find-corpus");
+    await search.press("Escape");
+    assert.ok(await find.evaluate(link => document.activeElement === link));
+    await page.keyboard.press("Control+k");
+    await page.waitForFunction(() => document.activeElement?.id === "find-corpus");
     await search.fill("permitreview eligible");
     const result = page.getByRole("row").filter({hasText: "PermitReview"});
     await result.getByRole("button", {name: "eligible", exact: true}).waitFor();
@@ -81,7 +90,6 @@ async function testWorkspace() {
     assert.equal(await fee.inputValue(), "25.00");
     await tools.selectOption("trace");
     await page.getByRole("region", {name: "Raw trace"}).getByText(/PermitReview/).waitFor();
-    const navigation = page.getByRole("navigation", {name: "Explorer views", exact: true});
     await navigation.getByRole("link", {name: "Structure", exact: true}).click();
     const canvas = page.getByRole("region", {name: "Scope graph", exact: true});
     const graphPanel = canvas.locator("..");

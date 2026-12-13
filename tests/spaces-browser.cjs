@@ -6,11 +6,14 @@ module.exports = async function verifySpaces(browser, url) {
   page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(url + "/?corpus=permit");
-    await page.getByRole("button", {name: "Browse corpus", exact: true}).click();
+    const sidebarToggle = page.getByRole("button", {name: "Toggle navigation", exact: true});
+    await sidebarToggle.click();
+    const navigation = page.getByRole("navigation", {name: "Explorer views", exact: true});
+    await navigation.getByRole("link", {name: "Workflow", exact: true}).click();
     const browse = page.getByRole("region", {name: "Browse corpus", exact: true});
     const files = browse.getByRole("link", {name: "Files", exact: true});
     const spaces = browse.getByRole("link", {name: "Spaces", exact: true});
-    await spaces.click({timeout: 5000});
+    assert.equal(await sidebarToggle.getAttribute("aria-expanded"), "false");
     await browse.getByRole("link", {name: "Permit application", exact: true}).click();
     await browse.getByRole("heading", {name: "Permit application", exact: true}).waitFor();
     assert.equal(new URL(page.url()).searchParams.get("space"), "application");
