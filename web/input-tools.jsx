@@ -1,5 +1,6 @@
 import {useEffect, useId, useLayoutEffect, useRef, useState} from "react";
-import {decodeReplay, encodeReplay, sameReplayScope} from "./replay-file.mjs";
+import {decodeReplay, encodeReplay, outputAt, sameReplayScope} from "./replay-file.mjs";
+import {ExpectationPicker} from "./replay-expectations.jsx";
 import {Button, Code, Disclosure, inputGrid} from "./ui.jsx";
 
 function mountedPaths(form) {
@@ -55,16 +56,19 @@ export function InputTools({form, values, layout, payload, onInput, layoutContro
   </>;
 }
 
-export function ReplayFiles({target, replay, setReplay, openScope, facts, fields, onApply}) {
+export function ReplayFiles({target, replay, setReplay, openScope, facts, fields, onApply, outputs, provenance}) {
   const id = useId();
   const pending = useRef(0);
   const [message, setMessage] = useState("");
+  const [paths, setPaths] = useState([]);
   useEffect(() => () => {pending.current += 1;}, []);
   const matches = replay && sameReplayScope(replay.target, target);
   const available = new Set(fields.map(field => field.id));
   const unknown = matches ? Object.keys(replay.facts).filter(key => !available.has(key)) : [];
+  const expectations = paths.map(path => ({path, value: outputAt(outputs, path)}));
+  const ready = expectations.every(({value}) => value !== undefined);
   const exportInputs = () => {
-    const blob = new Blob([encodeReplay(target, facts)], {type: "application/json"});
+    const blob = new Blob([encodeReplay(target, facts, expectations, provenance)], {type: "application/json"});
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -87,7 +91,11 @@ export function ReplayFiles({target, replay, setReplay, openScope, facts, fields
     }
   };
   return <div className="pf-v6-l-stack pf-m-gutter">
-    <div><Button onClick={exportInputs} disabled={!facts}>Export replay file</Button></div>
+    {(outputs || paths.length > 0) && <Disclosure title="Expected outputs">
+      <ExpectationPicker {...{outputs, paths, setPaths}}/>
+      {!ready && <p>Run the current inputs successfully before exporting these expectations.</p>}
+    </Disclosure>}
+    <div><Button onClick={exportInputs} disabled={!facts || !ready}>Export replay file</Button></div>
     <div>
       <label htmlFor={id}>Import replay file</label>
       <input id={id} type="file" accept=".json,application/json" onChange={readFile}/>
@@ -95,10 +103,11 @@ export function ReplayFiles({target, replay, setReplay, openScope, facts, fields
     {message && <p role="status">{message}</p>}
     {replay && <div className="pf-v6-l-stack pf-m-gutter">
       <p>{replay.target.scope} · {replay.target.corpus} / {replay.target.file} · {Object.keys(replay.facts).length} inputs</p>
+      {replay.expectations && <p>{replay.expectations.length} saved output {replay.expectations.length === 1 ? "expectation" : "expectations"}</p>}
       {unknown.length > 0 && <p role="alert">This scope has no inputs named {unknown.join(", ")}.</p>}
       <div className="pf-v6-l-flex pf-m-gap-sm">
         {matches ? <Button variant="primary" disabled={!!unknown.length} onClick={() => {
-          onApply(replay.facts);
+          onApply(replay);
           setReplay(null);
           setMessage("Replay inputs loaded.");
         }}>Replace current inputs</Button>

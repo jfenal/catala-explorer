@@ -7,6 +7,8 @@ import {format} from "./evidence.js";
 import {changed, edgeState, statuses, walk} from "./graph.js";
 import {expectedType, fillEmptyLists, InputEditor, inputIssues, inputProperties, jsonTemplates, validate} from "./input-editor.jsx";
 import {ConfiguredFacts, InputTools, ReplayFiles} from "./input-tools.jsx";
+import {runOutputs} from "./replay-comparison.mjs";
+import {ReplayExpectations} from "./replay-expectations.jsx";
 import {Button, Code, Disclosure, identifierLabel, inputGrid, InputType, NativeSelect, Select} from "./ui.jsx";
 
 function fieldValues(fields, values) {
@@ -231,10 +233,12 @@ export function Facts({active, control, update, focus, onInput, corpus, configur
       return undefined;
     }
   };
-  const setValues = (facts, reset) => update(previous => ({
+  const setValues = (facts, reset, replay = null) => update(previous => ({
     ...previous,
     values: {...(reset ? {} : previous.values), ...fieldValues(demo.fields, facts)},
     inputMode: limited ? "hierarchy" : previous.layout, manual: null, failure: null, revisionKind: "edit", editorRevision: previous.editorRevision + 1,
+    replayCheck: replay?.expectations ? {...replay, facts: readFacts(demo, fieldValues(demo.fields, facts), "json", true)} : null,
+    current: replay?.expectations ? null : previous.current,
   }));
   const pin = () => {
     try {
@@ -249,6 +253,8 @@ export function Facts({active, control, update, focus, onInput, corpus, configur
   }, [focus, demo, layout]);
   const upstream = layout === "bags" && selected ? walk(demo.edges, selected, "backward").nodes : new Set();
   const payload = readFacts(demo, values, "json", true);
+  const verified = !active.failure && sameFacts(current?.facts, payload);
+  const outputs = verified ? runOutputs(current, demo) : undefined;
   return <section className="pf-v6-c-card" aria-labelledby="facts-heading">
     <div className="pf-v6-c-card__title pf-v6-l-flex pf-m-justify-content-space-between">
       <div><h2 id="facts-heading" className="pf-v6-c-title pf-m-xl">{only ? "Questions" : demo.native ? "Scope inputs" : "Scenario inputs"}</h2>
@@ -258,13 +264,16 @@ export function Facts({active, control, update, focus, onInput, corpus, configur
         onClick={() => setValues(demo.preset.values, false)}>{demo.preset.label}</Button>}
     </div>
     <div className="pf-v6-c-card__body pf-v6-l-stack pf-m-gutter" ref={fields}>
+      {active.replayCheck && <ReplayExpectations replay={active.replayCheck} {...{outputs}}
+        provenance={current?.provenance} matchesInputs={sameFacts(active.replayCheck.facts, payload)} failed={!!active.failure}/>}
       {!only && demo.native && <Select compact id="input-layout" label="Input layout" value={layout}
           options={[["hierarchy", "Hierarchy"], ["bags", "Bags"], ["json", "JSON"]]}
           onChange={next => update(previous => ({...previous, layout: next}))}/>}
       <Disclosure title="Input tools" open={toolsOpen} onToggle={event => setToolsOpen(event.currentTarget.open)}>
         <div className="pf-v6-l-stack pf-m-gutter">
           <InputTools form={fields} {...{values, layout, onInput, payload}}/>
-          {replayFiles && <ReplayFiles {...replayFiles} facts={payload} fields={demo.fields} onApply={facts => setValues(facts, true)}/>}
+          {replayFiles && <ReplayFiles {...replayFiles} facts={payload} fields={demo.fields} {...{outputs}}
+            provenance={current?.provenance} onApply={replay => setValues(replay.facts, true, replay)}/>}
           {!only && demo.input_schema && <Disclosure title="Input schema and outputs" id="facts-schema">
             <p>Outputs <span id="scenario-outputs">{demo.outputs?.length ? demo.outputs.join(", ") : "None"}</span></p>
             <Code id="facts-schema-text">{JSON.stringify(demo.input_schema, null, 2)}</Code>

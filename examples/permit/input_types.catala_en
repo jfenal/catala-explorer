@@ -14,14 +14,19 @@ declaration enumeration Selection:
 declaration structure Criteria:
   data limit content (integer, boolean)
 
+declaration structure Assessment:
+  data qualified content boolean
+
 declaration scope InputTypes:
   input criteria content Criteria
   input start_date content date
   input selection content optional of Selection
   output accepted condition
+  output assessment content Assessment
 
 scope InputTypes:
   definition accepted equals true
+  definition assessment equals Assessment { -- qualified: accepted }
 
 declaration scope RuleFailure:
   input count content integer

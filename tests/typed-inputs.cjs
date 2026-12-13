@@ -117,6 +117,46 @@ module.exports = async function verifyTypedInputs(browser, url) {
     assert.deepEqual(reproduced.facts, result.facts);
     assert.equal(reproduced.calls.outputs.accepted, result.calls.outputs.accepted);
     assert.ok(!receiving.url().includes("9007199254740993"));
+
+    await page.locator("summary").getByText("Expected outputs", {exact: true}).click();
+    const pickOutput = page.getByLabel("Expected output", {exact: true});
+    await pickOutput.selectOption({label: "assessment"});
+    await page.getByLabel("Field in assessment", {exact: true}).selectOption({label: "qualified"});
+    await page.getByRole("button", {name: "Add expected output", exact: true}).click();
+    await pickOutput.selectOption({label: "accepted"});
+    await page.getByRole("button", {name: "Add expected output", exact: true}).click();
+    const checkedDownload = page.waitForEvent("download");
+    await page.getByRole("button", {name: "Export replay file", exact: true}).click();
+    const checkedChunks = [];
+    for await (const chunk of await (await checkedDownload).createReadStream()) checkedChunks.push(chunk);
+    const checkedFile = Buffer.concat(checkedChunks);
+    const checkedReplay = JSON.parse(checkedFile);
+    assert.equal(checkedReplay.version, 2);
+    assert.deepEqual(checkedReplay.expectations, [
+      {path: ["assessment", "qualified"], value: true},
+      {path: ["accepted"], value: true},
+    ]);
+    assert.equal(typeof checkedReplay.provenance.compiler_version, "string");
+
+    const applyChecked = async buffer => {
+      await importFile.setInputFiles({name: "checked.replay.json", mimeType: "application/json", buffer});
+      await receiving.getByRole("button", {name: "Replace current inputs", exact: true}).click();
+    };
+    const report = receiving.getByRole("region", {name: "Replay expectations", exact: true});
+    await applyChecked(checkedFile);
+    await report.getByText("2 of 2 expectations passed", {exact: true}).waitFor();
+    checkedReplay.expectations[0].value = false;
+    await applyChecked(Buffer.from(JSON.stringify(checkedReplay)));
+    await report.getByText("1 of 2 expectations passed", {exact: true}).waitFor();
+    const changed = report.getByRole("table", {name: "Changed output fields", exact: true});
+    const qualification = changed.getByRole("row", {name: "assessment.qualified false true", exact: true});
+    await qualification.waitFor();
+    assert.equal(await changed.locator("tbody tr").count(), 1);
+    await importedLimit.evaluate(input => {
+      for (let group = input.closest("details"); group; group = group.parentElement.closest("details")) group.open = true;
+    });
+    await importedLimit.fill("12");
+    await report.getByText("Restore the replay inputs to check expectations.", {exact: true}).waitFor();
   } finally {
     await receiving?.close();
     await page.close();
