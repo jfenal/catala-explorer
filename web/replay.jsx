@@ -290,8 +290,13 @@ export function Facts({active, control, update, focus, onInput, corpus, configur
     <div className="pf-v6-c-card__footer pf-v6-l-stack pf-m-gutter">
       {active.failure && <div role="alert">
         <p>Catala could not evaluate these inputs.</p>
+        {active.failure.inputs?.length > 0 && <div className="pf-v6-l-flex pf-m-gap-sm">
+          {active.failure.inputs.map(path => <Button key={path} variant="link" onClick={() => onInput(path)}>
+            Go to input {path}
+          </Button>)}
+        </div>}
         <Disclosure title="Catala diagnostic" open><Code id="error-text">{active.failure.message}</Code></Disclosure>
-        <DiagnosticSource corpus={corpus} message={active.failure.message}/>
+        <DiagnosticSource corpus={corpus} locations={active.failure.sources ?? []}/>
       </div>}
       <div aria-live="polite">
         {control.issues.length > 0 ? <div>

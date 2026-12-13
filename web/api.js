@@ -18,7 +18,10 @@ export async function api(url, options = {}) {
     const response = await fetch(target, {...options, headers});
     debug("api.response", {...context, status: response.status, duration_ms: Math.round(performance.now() - started)});
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || `Request returned ${response.status}.`);
+    if (!response.ok) throw Object.assign(new Error(payload.error || `Request returned ${response.status}.`), {
+      inputs: payload.inputs ?? [],
+      sources: payload.sources ?? [],
+    });
     return payload;
   } catch (error) {
     debug(error.name === "AbortError" ? "api.cancelled" : "api.failed",

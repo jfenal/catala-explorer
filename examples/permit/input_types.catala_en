@@ -22,4 +22,12 @@ declaration scope InputTypes:
 
 scope InputTypes:
   definition accepted equals true
+
+declaration scope RuleFailure:
+  input count content integer
+  output result content integer
+
+scope RuleFailure:
+  assertion count > 0
+  definition result equals count
 ```

@@ -25,6 +25,8 @@ to a field that needs a value. The input form follows the Catala schema through
 records, option and variant payloads, tuples, and lists. In a list of records,
 use **Add row** and **Remove**. In other lists, use **Add item** and **Remove item**.
 Use **Next input to fix** to jump to the first invalid or missing value.
+If Catala rejects the run, use **Go to input** to focus the field named in the
+diagnostic, or open the source location to inspect the highlighted rule.
 In a record table, **Paste spreadsheet rows** accepts tab-separated values
 or CSV. Preview the column mapping before appending, and use **Undo paste**
 or **Undo removal** to reverse the latest table operation.

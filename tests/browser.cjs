@@ -5,6 +5,7 @@ const {chromium} = require("playwright");
 const verifyJsonTemplate = require("./json-template.cjs");
 const verifySpaces = require("./spaces-browser.cjs");
 const verifyTypedInputs = require("./typed-inputs.cjs");
+const verifyReplayDiagnostics = require("./diagnostic-replay.cjs");
 
 async function testWorkspace() {
   const server = spawn(process.env.PYTHON || "python",
@@ -249,6 +250,7 @@ async function testWorkspace() {
     assert.deepEqual(errors, []);
     await verifyJsonTemplate(browser, url);
     await verifyTypedInputs(browser, url);
+    await verifyReplayDiagnostics(browser, url);
     await verifySpaces(browser, url);
     console.log("Answer search, dependency-filtered questions, trace explanations, tools, draft recovery and mobile layout passed.");
   } finally {

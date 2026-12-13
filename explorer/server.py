@@ -255,9 +255,10 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": "Invalid request size."}, HTTPStatus.BAD_REQUEST)
             return
         self.connection.settimeout(10)
+        explorer = self.explorer_server.explorer
+        facts: object = None
         try:
             facts = json.loads(self.rfile.read(size))
-            explorer = self.explorer_server.explorer
             if parts[2] == "scope":
                 query = parse_qs(url.query)
                 self.json(
@@ -271,10 +272,17 @@ class Handler(BaseHTTPRequestHandler):
                 )
             else:
                 self.json(explorer.evaluate(parts[3], facts))
-        except (InputError, ValueError, TimeoutError) as error:
+        except InputError as error:
+            self.json(
+                {"error": str(error), "inputs": error.paths}, HTTPStatus.BAD_REQUEST
+            )
+        except (ValueError, TimeoutError) as error:
             self.json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
         except ReplayError as error:
-            self.json({"error": str(error)}, HTTPStatus.UNPROCESSABLE_ENTITY)
+            self.json(
+                explorer.replay_diagnostic(parts[3], error, facts),
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+            )
 
 
 def stop_on_terminate(_signum: int, _frame: FrameType | None) -> NoReturn:
