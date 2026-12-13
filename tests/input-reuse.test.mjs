@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {decodeReplay, encodeReplay, sameReplayScope} from "../web/replay-file.mjs";
+import {decodeReplay, encodeReplay, replayResults, sameReplayScope} from "../web/replay-file.mjs";
 import {matchColumns, spreadsheetRows} from "../web/spreadsheet.mjs";
 
 test("reads CSV and spreadsheet tabs with quotes, line breaks and blank cells", () => {
@@ -27,5 +27,21 @@ test("round-trips replay facts and scope without including other workspace state
   assert.ok(sameReplayScope(target, replay.target));
   assert.ok(!sameReplayScope({...target, guided: true}, replay.target));
   assert.throws(() => decodeReplay(encodeReplay(target, [])), /input object/);
-  assert.throws(() => decodeReplay('{"format":"catala-explorer-replay","version":2}'), /version 1/);
+  assert.throws(() => decodeReplay('{"format":"catala-explorer-replay","version":3}'), /version 1 or 2/);
+});
+
+test("v2 captures selected outputs and compares nested changes without comparing sibling outputs", () => {
+  const target = {corpus: "synthetic", file: "example.catala_en", scope: "Example", guided: false};
+  const expectations = [{path: ["assessment", "items"], value: [{qualified: true}, {qualified: true}]}];
+  const provenance = {revision: "abc123", compiler_version: "1.3.2", working_tree_dirty: false};
+  const replay = decodeReplay(encodeReplay(target, {}, expectations, {...provenance, file: "ignored"}));
+  assert.deepEqual(replay, {target, facts: {}, expectations, provenance});
+  assert.deepEqual(replayResults(expectations, {assessment: {items: [{qualified: false}], other: 42}}), [{
+    path: ["assessment", "items"],
+    changes: [
+      {path: ["assessment", "items", 0, "qualified"], baseline: true, current: false},
+      {path: ["assessment", "items", 1], baseline: {qualified: true}, current: undefined},
+    ],
+  }]);
+  assert.throws(() => decodeReplay(encodeReplay(target, {}, [...expectations, ...expectations])), /same output path/);
 });

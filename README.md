@@ -36,6 +36,21 @@ current inputs and identifies their corpus, source file, and scope. On import,
 Explorer shows the scope before you replace its inputs. Keep the replay file
 with a shareable scope link when you need someone else to reproduce a run.
 
+After a successful run, use **Expected outputs** to add whole outputs or
+individual fields to the replay file. Explorer reruns the saved inputs on
+import and shows the changed paths with expected and actual values. Files
+with expectations also record the source revision, working-tree state, and
+Catala version. Existing input-only replay files still import.
+
+Use the same file in CI with the matching corpus or pack:
+
+```bash
+uv run --locked python -m explorer.replay_check case.replay.json --pack pack.json
+```
+
+The checker exits with 0 when all expectations pass, 1 when an output changes,
+and 2 when the file or replay cannot be evaluated. It prints changed paths.
+
 | Built-in example | Try this |
 | --- | --- |
 | US Tax Code, §121 | Shorten the second spouse’s residence use to one year. The joint-return fallback opens. The example’s actual `PeriodMerge` placeholder returns an empty list, and the exclusion changes from $500,000 to $0. |
